@@ -74,6 +74,9 @@
       </div>
     </section>
 
+    <FinanceDashboardCard />
+    <CareerDashboardCard />
+
     <section v-if="showCarryoverBanner" class="backlog-review dashboard-section order-4">
       <div class="backlog-review__copy">
         <p class="backlog-review__eyebrow">PlanCraft noticed</p>
@@ -1243,6 +1246,8 @@ import { useFocusStore } from '@/stores/focusStore'
 import { useTasks } from '@/composables/useTasks'
 import { addTaskToFirebase, updateTaskInFirebase, fetchEntries } from '@/services/firebaseService'
 import QuickLinksCard from '@/components/QuickLinksCard.vue'
+import FinanceDashboardCard from '@/components/finance/FinanceDashboardCard.vue'
+import CareerDashboardCard from '@/components/career/CareerDashboardCard.vue'
 import { useQuickSetupStore } from '@/stores/quickSetupStore'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc'

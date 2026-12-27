@@ -520,7 +520,16 @@ export async function createReminderFromText(
     when: reminder.scheduledTime?.toISOString?.(),
     channels: reminder.channels,
   });
-  const ref = await db.collection("reminders").add(reminder);
+  const requestedReminderId =
+    typeof options?.reminderId === "string" ? options.reminderId.trim() : "";
+  const ref = requestedReminderId
+    ? db.collection("reminders").doc(requestedReminderId)
+    : db.collection("reminders").doc();
+  if (requestedReminderId) {
+    const existing = await ref.get();
+    if (existing.exists) return { id: existing.id, ...existing.data() };
+  }
+  await ref.set(reminder);
   console.log(`[ReminderService:${logSource}] Stored docId =`, ref.id);
   trackServerEventAsync(reminder.userId, "reminder_created", {
     source: logSource,

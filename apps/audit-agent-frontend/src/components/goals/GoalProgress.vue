@@ -25,7 +25,7 @@
       <text
         :x="size / 2"
         :y="size / 2"
-        class="fill-white font-semibold"
+        class="goal-progress-label"
         text-anchor="middle"
         dominant-baseline="middle"
       >
@@ -60,5 +60,10 @@ const circumference = computed(() => 2 * Math.PI * radius.value)
 svg circle:first-child {
   stroke: currentColor;
   opacity: 0.35;
+}
+
+.goal-progress-label {
+  fill: var(--pc-text, #fff);
+  font-weight: 600;
 }
 </style>

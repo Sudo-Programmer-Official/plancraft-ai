@@ -6,4 +6,5 @@ export const LOCAL_FLAGS = Object.freeze({
   AUTO_DEPLOY: undefined,
   PLAYBOOKS: undefined,
   INTELLIGENCE_DESK: undefined,
+  LIFE_OS_CAREER: undefined,
 })

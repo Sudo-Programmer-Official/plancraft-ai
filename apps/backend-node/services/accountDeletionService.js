@@ -50,6 +50,20 @@ const WORKSPACE_SCOPED_COLLECTIONS = [
   'approval_actions',
   'audit_log',
   'workspace_policies',
+  'finance_accounts',
+  'finance_transactions',
+  'finance_obligations',
+  'finance_record_links',
+  'finance_goal_links',
+  'finance_import_runs',
+  'finance_net_worth_snapshots',
+  'career_skills',
+  'career_learning_plans',
+  'career_certifications',
+  'career_applications',
+  'career_projects',
+  'career_milestones',
+  'career_record_links',
 ]
 
 function buildWorkspaceMembershipDocId(workspaceId, userId) {
@@ -160,6 +174,7 @@ async function deleteWorkspaceArtifacts(workspaceId) {
   for (const collectionName of WORKSPACE_SCOPED_COLLECTIONS) {
     deleted += await deleteDocsWhere(collectionName, 'workspaceId', String(workspaceId))
   }
+  deleted += await deleteDocsWhere('reminders', 'workspaceId', String(workspaceId))
   deleted += await deleteDirectDoc('workspace_engagement_state', workspaceId)
   deleted += await deleteDirectDoc('workspaces', workspaceId)
   return deleted
@@ -268,11 +283,24 @@ export async function deleteUserAccount(userId, { email = null } = {}) {
     addCount(collectionName, await runStep(`delete_${collectionName}`, () => deleteDocsWhere(collectionName, 'userId', uid)))
   }
 
+  for (const collectionName of [
+    'career_skills',
+    'career_learning_plans',
+    'career_certifications',
+    'career_applications',
+    'career_projects',
+    'career_milestones',
+  ]) {
+    addCount(collectionName, await runStep(`delete_${collectionName}_owner`, () => deleteDocsWhere(collectionName, 'ownerId', uid)))
+  }
+  addCount('career_record_links', await runStep('delete_career_record_links_creator', () => deleteDocsWhere('career_record_links', 'createdBy', uid)))
+
   addCount('mobileAuthHandoffs', await runStep('delete_mobile_handoffs_uid', () => deleteDocsWhere('mobileAuthHandoffs', 'uid', uid)))
   addCount('usage', await runStep('delete_usage', () => deleteDocsByDocumentIdPrefix('usage', `${uid}_`)))
 
   summary.subcollectionDocsDeleted += await runStep('delete_user_subcollections', () => deleteUserSubcollections(uid))
   summary.directDocsDeleted += await runStep('delete_user_notification_prefs', () => deleteDirectDoc('user_notification_prefs', uid))
+  summary.directDocsDeleted += await runStep('delete_user_module_preferences', () => deleteDirectDoc('user_module_preferences', uid))
   summary.directDocsDeleted += await runStep('delete_user_engagement_state', () => deleteDirectDoc('user_engagement_state', uid))
 
   summary.stripeCancelled = await cancelStripeSubscriptionBestEffort(userData, summary.warnings)

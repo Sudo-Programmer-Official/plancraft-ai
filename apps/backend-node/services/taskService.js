@@ -512,7 +512,17 @@ export async function createTask(userId, payload = {}, options = {}) {
   if (!doc.goalTitle) delete doc.goalTitle;
   if (!doc.goalTargetDate) delete doc.goalTargetDate;
 
-  const ref = await db.collection("tasks").add(doc);
+  const requestedTaskId = sanitizeString(options.taskId || "", "");
+  const ref = requestedTaskId
+    ? db.collection("tasks").doc(requestedTaskId)
+    : db.collection("tasks").doc();
+  if (requestedTaskId) {
+    const existing = await ref.get();
+    if (existing.exists) {
+      return { id: existing.id, ...existing.data() };
+    }
+  }
+  await ref.set(doc);
   const task = { id: ref.id, ...doc };
 
   let scheduledReminder = null;
@@ -521,6 +531,7 @@ export async function createTask(userId, payload = {}, options = {}) {
       source: options.origin || "task_create",
       timezone: options.timezone,
       force: options.forceReminder === true,
+      reminderId: options.reminderId,
     });
   }
 

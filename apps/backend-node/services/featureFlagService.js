@@ -8,6 +8,7 @@ export const DEFAULT_REMOTE_FEATURE_FLAGS = Object.freeze({
   AUTO_DEPLOY: false,
   PLAYBOOKS: true,
   INTELLIGENCE_DESK: false,
+  LIFE_OS_CAREER: false,
 })
 
 function coerceBoolean(value, fallback = false) {

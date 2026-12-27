@@ -10,6 +10,9 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Target,
+  Wallet,
+  GraduationCap,
 } from 'lucide-vue-next'
 
 // Keep navigation organized around user goals. Routes that are still useful
@@ -17,6 +20,7 @@ import {
 // existing URLs without becoming permanent sidebar destinations.
 export const PRIMARY_NAV = [
   { key: 'today', label: 'Today', icon: Sun, to: '/today' },
+  { key: 'goals', label: 'Goals', icon: Target, to: '/goals' },
   { key: 'capture', label: 'Capture', icon: FileText, to: '/quick-add' },
   { key: 'inbox', label: 'Inbox', icon: Inbox, to: '/inbox' },
   { key: 'workspace', label: 'Workspace', icon: Building2, to: '/workspaces' },
@@ -55,6 +59,8 @@ export const MORE_GROUPS = [
           'Premium adds custom agents, morning email, and task research',
         ],
       },
+      { key: 'finance', label: 'Finance', icon: Wallet, to: '/finance', moduleId: 'finance' },
+      { key: 'career', label: 'Career & skills', icon: GraduationCap, to: '/career', moduleId: 'career', featureFlag: 'LIFE_OS_CAREER' },
     ],
   },
 ]

@@ -1,7 +1,7 @@
 import { LOCAL_FLAGS } from './localFlags'
 export { LOCAL_FLAGS } from './localFlags'
 
-export const FEATURE_FLAG_KEYS = ['APPLE_AUTH', 'AUTO_DEPLOY', 'PLAYBOOKS', 'INTELLIGENCE_DESK'] as const
+export const FEATURE_FLAG_KEYS = ['APPLE_AUTH', 'AUTO_DEPLOY', 'PLAYBOOKS', 'INTELLIGENCE_DESK', 'LIFE_OS_CAREER'] as const
 export type FeatureFlagKey = (typeof FEATURE_FLAG_KEYS)[number]
 export type FeatureFlagMap = Record<FeatureFlagKey, boolean>
 
@@ -10,6 +10,7 @@ export const DEFAULT_REMOTE_FLAGS: FeatureFlagMap = Object.freeze({
   AUTO_DEPLOY: false,
   PLAYBOOKS: true,
   INTELLIGENCE_DESK: false,
+  LIFE_OS_CAREER: false,
 })
 
 export const FEATURE_FLAG_META: Record<
@@ -35,6 +36,11 @@ export const FEATURE_FLAG_META: Record<
     label: 'Intelligence Desk',
     description: 'Enables live, source-backed research and goal watchlists.',
     disabledMessage: 'The Intelligence Desk is not enabled for this build yet.',
+  },
+  LIFE_OS_CAREER: {
+    label: 'Career & Skills',
+    description: 'Enables the Career & Skills source view and bounded dashboard summary.',
+    disabledMessage: 'Career & Skills is not enabled for this workspace yet.',
   },
 }
 

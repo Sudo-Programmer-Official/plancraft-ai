@@ -89,6 +89,7 @@ import PcSheet from './PcSheet.vue'
 import { ACCOUNT_NAV, MORE_GROUPS } from '../navigation.js'
 import { useTheme } from '../useTheme.js'
 import { useFeatureFlagsStore } from '@/stores/featureFlagsStore'
+import { useModulePreferencesStore } from '@/stores/modulePreferencesStore'
 
 // Everything that doesn't need to be permanently visible: secondary
 // destinations, Creator/Leader modes, appearance, install and account.
@@ -107,11 +108,15 @@ const THEME_OPTIONS = [
 ]
 const { preference, setThemePreference } = useTheme()
 const featureFlagsStore = useFeatureFlagsStore()
+const modulePreferencesStore = useModulePreferencesStore()
 const expandedInfoKey = ref('')
 const visibleMoreGroups = computed(() => MORE_GROUPS
   .map((group) => ({
     ...group,
-    items: group.items.filter((item) => !item.featureFlag || featureFlagsStore.isEnabled(item.featureFlag)),
+    items: group.items.filter((item) =>
+      (!item.featureFlag || featureFlagsStore.isEnabled(item.featureFlag)) &&
+      (!item.moduleId || modulePreferencesStore.isEnabled(item.moduleId)),
+    ),
   }))
   .filter((group) => group.items.length))
 
@@ -121,6 +126,7 @@ function toggleInfo(key) {
 
 onMounted(() => {
   featureFlagsStore.ensureLoaded().catch(() => {})
+  modulePreferencesStore.ensureLoaded().catch(() => {})
 })
 </script>
 

@@ -127,6 +127,9 @@ import actionInboxRoutes from "./routes/actionInboxRoutes.js";
 import nlpProxyRoutes from "./routes/nlpProxyRoutes.js";
 import intelligenceAgentRoutes from "./routes/intelligenceAgentRoutes.js";
 import mcpRoutes from "./routes/mcpRoutes.js";
+import moduleRoutes from "./routes/moduleRoutes.js";
+import financeRoutes from "./routes/financeRoutes.js";
+import careerRoutes from "./routes/careerRoutes.js";
 
 dotenv.config();
 
@@ -278,6 +281,12 @@ if (String(process.env.GOOGLE_OAUTH_DEBUG || '').toLowerCase() === '1' || String
 
 // Attach auth (prefer X-App-Token, fallback to Firebase) for all API routes
 app.use('/api', attachAuth)
+
+// Personal Operating System module preferences are user-scoped and server-owned.
+// Mount the versioned route before legacy /api routers.
+app.use("/api/v1/me/modules", moduleRoutes)
+app.use("/api/v1/finance", financeRoutes)
+app.use("/api/v1/career", careerRoutes)
 
 // Mount auth routes before generic "/api" routers that apply requireAuth globally.
 // Otherwise requests like /api/auth/native-session/exchange get intercepted early

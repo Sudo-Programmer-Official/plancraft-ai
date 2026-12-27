@@ -29,6 +29,8 @@
           <ProposalInbox />
         </div>
 
+        <ModulePreferencesPanel v-if="activeTab === 'account-modules'" />
+
         <!-- Plan status and usage -->
         <section v-if="activeTab === 'billing-subscription'" class="settings-panel space-y-4">
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1346,6 +1348,7 @@ import { resolvePlanKey } from '@/services/planService'
 import PlanSummaryModal from '@/components/PlanSummaryModal.vue'
 import KnowledgePanel from '@/components/KnowledgePanel.vue'
 import ProposalInbox from '@/components/ProposalInbox.vue'
+import ModulePreferencesPanel from '@/components/settings/ModulePreferencesPanel.vue'
 import { useIsPremium } from '@/composables/useIsPremium'
 import {
   trackCalendarConnected,
@@ -1467,6 +1470,9 @@ function normalizeTab(tab) {
     'quick-setup': 'account-quick-setup',
     quicksetup: 'account-quick-setup',
     'account-quick-setup': 'account-quick-setup',
+    modules: 'account-modules',
+    'life-modules': 'account-modules',
+    'account-modules': 'account-modules',
     social: 'account-social',
     'account-social': 'account-social',
     billing: 'billing-subscription',
@@ -1490,6 +1496,7 @@ const SETTINGS_TABS = [
 ]
 const MORE_SETTINGS_TABS = [
   { id: 'account-quick-setup', label: 'Quick setup' },
+  { id: 'account-modules', label: 'Life modules' },
   { id: 'account-social', label: 'Social accounts' },
   { id: 'workspace-knowledge', label: 'Knowledge' },
   { id: 'workspace-proposals', label: 'Impact & proposals' },

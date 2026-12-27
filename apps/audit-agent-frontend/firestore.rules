@@ -80,6 +80,74 @@ service cloud.firestore {
       allow read, write: if isUser(uid) || isAdmin();
     }
 
+    // Personal Operating System module preferences are written through the
+    // authenticated backend API. They are intentionally not client-readable
+    // or client-writable, even for the owning user.
+    match /user_module_preferences/{uid} {
+      allow read, write: if false;
+    }
+
+    // Finance records are served by the authenticated backend API so that
+    // currency validation and workspace authorization stay server-owned.
+    match /finance_accounts/{id} {
+      allow read, write: if false;
+    }
+
+    match /finance_transactions/{id} {
+      allow read, write: if false;
+    }
+
+    match /finance_obligations/{id} {
+      allow read, write: if false;
+    }
+
+    match /finance_record_links/{id} {
+      allow read, write: if false;
+    }
+
+    match /finance_goal_links/{id} {
+      allow read, write: if false;
+    }
+
+    match /finance_import_runs/{id} {
+      allow read, write: if false;
+    }
+
+    match /finance_net_worth_snapshots/{id} {
+      allow read, write: if false;
+    }
+
+    // Career records are served by the authenticated backend API so owner,
+    // workspace visibility, private-field redaction and version checks remain
+    // server-owned.
+    match /career_skills/{id} {
+      allow read, write: if false;
+    }
+
+    match /career_learning_plans/{id} {
+      allow read, write: if false;
+    }
+
+    match /career_certifications/{id} {
+      allow read, write: if false;
+    }
+
+    match /career_applications/{id} {
+      allow read, write: if false;
+    }
+
+    match /career_projects/{id} {
+      allow read, write: if false;
+    }
+
+    match /career_milestones/{id} {
+      allow read, write: if false;
+    }
+
+    match /career_record_links/{id} {
+      allow read, write: if false;
+    }
+
     match /users/{uid}/workspaces/{workspaceId}/preferences/{prefId} {
       allow read, write: if isUser(uid) && isActiveMember(workspaceId);
     }
@@ -204,6 +272,58 @@ service cloud.firestore {
         && isActiveMember(workspaceId)
         && resource.data.userId == uid
         && resource.data.workspaceId == workspaceId;
+    }
+
+    // Goals are personal records. Every goal-related entity carries the
+    // owning Firebase UID so reads and writes cannot cross user boundaries.
+    match /goals/{goalId} {
+      allow create: if isUser(request.resource.data.userId);
+      allow read: if isUser(resource.data.userId);
+      allow update: if isUser(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if isUser(resource.data.userId);
+    }
+
+    match /goal_milestones/{milestoneId} {
+      allow create: if isUser(request.resource.data.userId);
+      allow read: if isUser(resource.data.userId);
+      allow update: if isUser(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if isUser(resource.data.userId);
+    }
+
+    match /goal_measurements/{measurementId} {
+      allow create: if isUser(request.resource.data.userId);
+      allow read: if isUser(resource.data.userId);
+      allow update: if isUser(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if isUser(resource.data.userId);
+    }
+
+    match /goal_task_links/{linkId} {
+      allow create: if isUser(request.resource.data.userId);
+      allow read: if isUser(resource.data.userId);
+      allow update: if isUser(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if isUser(resource.data.userId);
+    }
+
+    match /goal_reviews/{reviewId} {
+      allow create: if isUser(request.resource.data.userId);
+      allow read: if isUser(resource.data.userId);
+      allow update: if isUser(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if isUser(resource.data.userId);
+    }
+
+    match /goal_preferences/{uid} {
+      allow read: if isUser(uid);
+      allow create: if isUser(uid)
+        && request.resource.data.userId == uid;
+      allow update: if isUser(uid)
+        && request.resource.data.userId == uid
+        && resource.data.userId == uid;
+      allow delete: if isUser(uid);
     }
 
     // Notifications & Blogs

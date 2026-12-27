@@ -9,6 +9,7 @@ import Terms from '@/views/TermsOfService.vue'
 import Contact from '@/views/ContactForm.vue'
 import { useAuthStore } from '@/stores/authStore'
 import { useFeatureFlagsStore } from '@/stores/featureFlagsStore'
+import { useModulePreferencesStore } from '@/stores/modulePreferencesStore'
 import CreatorLayout from '@/layouts/CreatorLayout.vue'
 import PublicLeaderLayout from '@/layouts/PublicLeaderLayout.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
@@ -181,6 +182,8 @@ export const routes = [
         { path: 'napkin', name: 'napkin', component: () => import('@/views/NapkinView.vue') },
         { path: 'timeline', name: 'timeline', component: () => import('@/views/TimelineView.vue') },
         { path: 'goals', name: 'goals', component: () => import('@/views/GoalsView.vue') },
+        { path: 'finance', name: 'finance', component: () => import('@/views/FinanceView.vue'), meta: { pcNav: 'finance' } },
+        { path: 'career', name: 'career', component: () => import('@/views/CareerView.vue'), meta: { pcNav: 'career', featureFlag: 'LIFE_OS_CAREER', moduleId: 'career' } },
         { path: 'links', name: 'links', component: () => import('@/views/LinksView.vue') },
         { path: 'settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
         { path: 'help', name: 'help', component: () => import('@/views/HelpView.vue'), meta: { pcNav: 'help' } },
@@ -394,6 +397,17 @@ router.beforeEach(async (to, from, next) => {
       /* noop */
     }
     return next({ path: '/login', query: { mode: 'team', next: to.fullPath || '/workspaces/new' } })
+  }
+
+  const requiredModule = typeof to.meta?.moduleId === 'string' ? to.meta.moduleId : null
+  if (requiredModule) {
+    const modulePreferencesStore = useModulePreferencesStore()
+    try {
+      await modulePreferencesStore.ensureLoaded()
+    } catch {
+      return next({ path: '/today' })
+    }
+    if (!modulePreferencesStore.isEnabled(requiredModule)) return next({ path: '/today' })
   }
 
   // Admin guard
