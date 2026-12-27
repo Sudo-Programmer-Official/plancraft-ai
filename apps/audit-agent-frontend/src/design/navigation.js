@@ -59,7 +59,7 @@ export const MORE_GROUPS = [
           'Premium adds custom agents, morning email, and task research',
         ],
       },
-      { key: 'finance', label: 'Finance', icon: Wallet, to: '/finance', moduleId: 'finance' },
+      { key: 'finance', label: 'Financial Fortress', icon: Wallet, to: '/finance', moduleId: 'finance' },
       { key: 'career', label: 'Career & skills', icon: GraduationCap, to: '/career', moduleId: 'career', featureFlag: 'LIFE_OS_CAREER' },
     ],
   },

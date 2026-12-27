@@ -3,11 +3,11 @@
     <div class="dashboard-card space-y-4 bg-gradient-to-br from-emerald-950/50 via-slate-900/80 to-indigo-950/40 border border-emerald-400/20">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p class="text-[11px] uppercase tracking-[0.3em] text-emerald-200/80">Finance pulse</p>
+          <p class="text-[11px] uppercase tracking-[0.3em] text-emerald-200/80">Financial Fortress</p>
           <h2 class="mt-1 text-lg font-semibold text-white">This month’s cash flow</h2>
           <p class="mt-1 text-xs text-slate-400">Actual income and expenses, kept separate by currency.</p>
         </div>
-        <router-link to="/finance" class="text-xs font-semibold text-emerald-200 hover:text-white">Open Finance →</router-link>
+        <router-link to="/finance" class="text-xs font-semibold text-emerald-200 hover:text-white">Open Fortress →</router-link>
       </div>
       <div v-if="loading" class="text-sm text-slate-400">Loading finance pulse…</div>
       <div v-else-if="!currencies.length" class="text-sm text-slate-400">Add an account or transaction to see your monthly pulse.</div>

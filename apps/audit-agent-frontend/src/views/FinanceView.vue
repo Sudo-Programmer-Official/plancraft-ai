@@ -1,17 +1,20 @@
 <template>
   <main class="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-    <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <header class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div>
-        <p class="text-xs uppercase tracking-[0.25em] text-indigo-200/80">Personal operating system</p>
-        <h1 class="mt-1 text-3xl font-semibold text-white">Finance</h1>
+        <p class="text-xs uppercase tracking-[0.3em] text-emerald-200/80">Personal finance command center</p>
+        <h1 class="mt-1 text-4xl font-semibold tracking-tight text-white sm:text-5xl">Financial Fortress</h1>
         <p class="mt-2 max-w-2xl text-sm text-slate-300">
-          Track manual accounts and transactions without mixing currencies or estimated values.
+          Turn scattered money data into a calm, currency-safe view of your net worth, cash flow and next best move.
         </p>
       </div>
-      <label class="text-sm text-slate-300">
-        Summary month
-        <input v-model="summaryMonth" type="month" class="mt-1 block rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white" @change="loadData" />
-      </label>
+      <div class="flex flex-col items-start gap-3 sm:flex-row sm:items-end">
+        <label class="text-sm text-slate-300">
+          Planning month
+          <input v-model="summaryMonth" type="month" class="mt-1 block rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white" @change="loadData" />
+        </label>
+        <span class="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-200">Manual-first · private by workspace</span>
+      </div>
     </header>
 
     <div v-if="!activeWorkspaceId" class="rounded-2xl border border-amber-400/30 bg-amber-950/30 p-5 text-sm text-amber-100">
@@ -23,7 +26,56 @@
         Loading your financial workspace…
       </div>
 
-      <section v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <section v-if="!loading" class="finance-fortress-hero">
+        <div class="relative overflow-hidden rounded-[1.75rem] border border-emerald-300/20 bg-[radial-gradient(circle_at_top_right,_rgba(16,185,129,0.25),_transparent_42%),linear-gradient(135deg,_#102a2a_0%,_#0f172a_52%,_#111827_100%)] p-6 shadow-2xl shadow-emerald-950/20 sm:p-8">
+          <div class="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-emerald-200/10"></div>
+          <div class="pointer-events-none absolute -right-4 -top-8 h-40 w-40 rounded-full border border-emerald-200/10"></div>
+          <div class="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+            <div class="max-w-2xl">
+              <p class="text-xs uppercase tracking-[0.28em] text-emerald-200">Your money, with a mission</p>
+              <h2 class="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Build clarity before you build wealth.</h2>
+              <p class="mt-3 max-w-xl text-sm leading-6 text-slate-300">Every number stays tied to an account, a currency and a state: actual, pending or projected. No mystery math. No blended currencies.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="finance-hero-button" @click="scrollToSection('finance-transaction-form')">Add transaction</button>
+              <button type="button" class="finance-hero-button finance-hero-button--muted" @click="scrollToSection('finance-account-form')">Add account</button>
+            </div>
+          </div>
+
+          <div class="relative mt-7 grid grid-cols-1 gap-3 lg:grid-cols-[1.35fr,0.65fr]">
+            <article class="rounded-2xl border border-white/10 bg-slate-950/35 p-5 backdrop-blur-sm">
+              <div class="flex items-center justify-between gap-3"><p class="text-xs uppercase tracking-[0.2em] text-slate-400">Net worth</p><span class="text-xs text-emerald-200">As of {{ netWorthView.asOf || today }}</span></div>
+              <div v-if="netWorthView.currencies.length" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div v-for="currency in netWorthView.currencies" :key="currency.currency" class="rounded-xl border border-white/10 bg-white/[0.04] p-4">
+                  <div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">{{ currency.currency }}</span><span class="text-[10px] uppercase tracking-[0.14em] text-slate-500">separate ledger</span></div>
+                  <p class="mt-3 text-3xl font-semibold tracking-tight text-white">{{ formatMinor(currency.netWorthMinor, currency.currency) }}</p>
+                  <div class="mt-4 grid grid-cols-2 gap-3 text-xs"><div><p class="text-slate-500">Assets</p><p class="mt-1 text-emerald-200">{{ formatMinor(currency.assetsMinor, currency.currency) }}</p></div><div><p class="text-slate-500">Liabilities</p><p class="mt-1 text-rose-200">{{ formatMinor(currency.liabilitiesMinor, currency.currency) }}</p></div></div>
+                </div>
+              </div>
+              <div v-else class="mt-6 rounded-xl border border-dashed border-emerald-200/20 bg-emerald-400/5 p-4"><p class="text-sm font-semibold text-white">Your fortress starts with one account.</p><p class="mt-1 text-xs text-slate-400">Add a checking, savings, cash, credit card or loan account to establish your first baseline.</p><button type="button" class="finance-text-link mt-3" @click="scrollToSection('finance-account-form')">Add your first account →</button></div>
+            </article>
+
+            <article class="rounded-2xl border border-white/10 bg-slate-950/35 p-5 backdrop-blur-sm">
+              <p class="text-xs uppercase tracking-[0.2em] text-slate-400">Monthly cash flow</p>
+              <template v-if="primarySummary">
+                <p class="mt-3 text-3xl font-semibold tracking-tight" :class="primarySummary.actual.netCashFlowMinor >= 0 ? 'text-emerald-200' : 'text-rose-200'">{{ formatMinor(primarySummary.actual.netCashFlowMinor, primarySummary.currency) }}</p>
+                <p class="mt-1 text-xs text-slate-400">Actual net · {{ primarySummary.currency }}</p>
+                <div class="mt-5 space-y-3 text-xs"><div class="flex items-center justify-between"><span class="text-slate-400">Income</span><span class="text-emerald-200">{{ formatMinor(primarySummary.actual.incomeMinor, primarySummary.currency) }}</span></div><div class="flex items-center justify-between"><span class="text-slate-400">Expenses</span><span class="text-rose-200">{{ formatMinor(primarySummary.actual.expenseMinor, primarySummary.currency) }}</span></div><div class="flex items-center justify-between border-t border-white/10 pt-3"><span class="text-slate-400">Pending + projected</span><span class="text-amber-200">{{ formatMinor((primarySummary.pending.netCashFlowMinor || 0) + (primarySummary.projected.netCashFlowMinor || 0), primarySummary.currency) }}</span></div></div>
+              </template>
+              <p v-else class="mt-4 text-sm leading-6 text-slate-400">Add transactions to see whether this month is strengthening or drawing down your position.</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <article class="finance-signal-card"><span class="finance-signal-icon">◈</span><p class="mt-3 text-2xl font-semibold text-white">{{ accounts.length }}</p><p class="mt-1 text-xs text-slate-400">Accounts tracked</p></article>
+          <article class="finance-signal-card"><span class="finance-signal-icon">↗</span><p class="mt-3 text-2xl font-semibold text-white">{{ transactions.length }}</p><p class="mt-1 text-xs text-slate-400">Transactions captured</p></article>
+          <article class="finance-signal-card"><span class="finance-signal-icon">◎</span><p class="mt-3 text-2xl font-semibold text-white">{{ savingsGoals.length }}</p><p class="mt-1 text-xs text-slate-400">Savings goals linked</p></article>
+          <article class="finance-signal-card"><span class="finance-signal-icon">⌁</span><p class="mt-3 text-2xl font-semibold text-white">{{ obligations.length }}</p><p class="mt-1 text-xs text-slate-400">Recurring obligations</p></article>
+        </div>
+      </section>
+
+      <section v-if="!loading" class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         <article v-for="summary in summaries" :key="summary.currency" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
           <p class="text-xs uppercase tracking-[0.2em] text-indigo-200">{{ summary.currency }}</p>
           <p class="mt-2 text-2xl font-semibold text-white">{{ formatMinor(summary.netWorthMinor, summary.currency) }}</p>
@@ -100,7 +152,7 @@
       </section>
 
       <section class="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr,1.1fr]">
-        <form class="rounded-2xl border border-white/10 bg-slate-900/60 p-5" @submit.prevent="submitAccount">
+        <form id="finance-account-form" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5" @submit.prevent="submitAccount">
           <div class="mb-4">
             <h2 class="text-lg font-semibold text-white">Add account</h2>
             <p class="mt-1 text-xs text-slate-400">Opening balances use minor units internally and are never converted automatically.</p>
@@ -125,7 +177,7 @@
           <button type="submit" class="finance-primary-button" :disabled="savingAccount">{{ savingAccount ? 'Adding…' : 'Add account' }}</button>
         </form>
 
-        <form class="rounded-2xl border border-white/10 bg-slate-900/60 p-5" @submit.prevent="submitTransaction">
+        <form id="finance-transaction-form" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5" @submit.prevent="submitTransaction">
           <div class="mb-4">
             <h2 class="text-lg font-semibold text-white">Add transaction</h2>
             <p class="mt-1 text-xs text-slate-400">Use pending or projected for values that are not actual yet.</p>
@@ -161,7 +213,7 @@
       </section>
 
       <section class="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr,1.1fr]">
-        <form class="rounded-2xl border border-indigo-400/20 bg-indigo-950/20 p-5" @submit.prevent="previewObligation">
+        <form id="finance-obligations-form" class="rounded-2xl border border-indigo-400/20 bg-indigo-950/20 p-5" @submit.prevent="previewObligation">
           <div class="mb-4">
             <h2 class="text-lg font-semibold text-white">Recurring obligation</h2>
             <p class="mt-1 text-xs text-slate-400">Preview first. Confirming creates one projected transaction and one linked recurring task/reminder.</p>
@@ -209,7 +261,7 @@
         </div>
       </section>
 
-      <section class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
+      <section id="finance-import" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div><h2 class="text-lg font-semibold text-white">Active obligations</h2><p class="text-xs text-slate-400">Each obligation keeps its source link to the first transaction and recurring task.</p></div>
           <span class="text-xs text-slate-400">{{ obligations.length }} active</span>
@@ -368,6 +420,8 @@ const previewingSavingsGoal = ref(false)
 const savingSavingsGoal = ref(false)
 const savingsGoalPreview = ref(null)
 
+const primarySummary = computed(() => summaries.value[0] || null)
+
 const accountForm = reactive({ name: '', kind: 'asset', type: 'checking', currency: 'USD', openingBalance: '0.00' })
 const transactionForm = reactive({ accountId: '', description: '', amount: '', date: today, direction: 'outflow', flow: 'expense', state: 'actual', category: '' })
 const obligationForm = reactive({ accountId: '', name: '', amount: '', startDate: today, frequency: 'monthly', direction: 'outflow', flow: 'expense', state: 'projected', category: '', reminderTime: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })
@@ -397,6 +451,11 @@ function snapshotNetWorthLabel(snapshot) {
 
 function accountName(accountId) {
   return accounts.value.find((account) => account.id === accountId)?.name || 'Unknown account'
+}
+
+function scrollToSection(id) {
+  if (typeof document === 'undefined') return
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function focusRequestedSavingsGoal() {
@@ -652,6 +711,64 @@ onMounted(() => {
 .finance-primary-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.finance-fortress-hero {
+  scroll-margin-top: 1rem;
+}
+
+.finance-hero-button {
+  border: 1px solid rgb(167 243 208 / 0.35);
+  border-radius: 0.65rem;
+  background: rgb(52 211 153 / 0.92);
+  padding: 0.65rem 0.85rem;
+  color: rgb(2 44 34);
+  font-size: 0.75rem;
+  font-weight: 700;
+  transition: transform 160ms ease, background 160ms ease;
+}
+
+.finance-hero-button:hover {
+  background: rgb(110 231 183);
+  transform: translateY(-1px);
+}
+
+.finance-hero-button--muted {
+  background: rgb(15 23 42 / 0.65);
+  color: rgb(209 250 229);
+}
+
+.finance-hero-button--muted:hover {
+  background: rgb(15 23 42 / 0.9);
+}
+
+.finance-signal-card {
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 1rem;
+  background: rgb(15 23 42 / 0.64);
+  padding: 1rem;
+}
+
+.finance-signal-icon {
+  display: inline-flex;
+  height: 1.75rem;
+  width: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.55rem;
+  background: rgb(16 185 129 / 0.12);
+  color: rgb(110 231 183);
+  font-size: 0.9rem;
+}
+
+.finance-text-link {
+  color: rgb(167 243 208);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.finance-text-link:hover {
+  color: white;
 }
 </style>
 

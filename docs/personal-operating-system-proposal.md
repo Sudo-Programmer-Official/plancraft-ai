@@ -501,6 +501,13 @@ The first Finance slice intentionally excludes bank integrations and automatic e
 - Loaded live Finance savings links into Goals without changing unlinked goal behavior.
 - Added a Finance progress badge to linked goal cards and the selected Goal detail, including current-versus-target balance context.
 - Added a deep link to Finance with the linked goal context and automatic focus on the Linked savings goals section.
+
+### Financial Fortress presentation slice — delivered 2026-12-27
+
+- Reframed the Finance route as a branded Financial Fortress command center without changing the server-owned finance contracts.
+- Added a net-worth and monthly cash-flow hero with currency-separated ledgers, actual/pending/projected context and first-account onboarding guidance.
+- Added quick actions for accounts and transactions, visible fortress signals and clearer dashboard/nav naming.
+- Verified targeted frontend lint and the production SSG build; existing Vite chunk-size and dynamic-import warnings remain non-blocking.
 - Verified targeted frontend lint, the production SSG build, backend syntax checks and diff checks.
 
 ### Career & Skills backend slice — delivered 2026-12-27
