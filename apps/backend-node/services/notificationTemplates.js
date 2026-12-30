@@ -78,7 +78,7 @@ function pickHashTag(count = 1) {
 }
 
 function resolveReminderMoment(reminder, tz) {
-  const raw = reminder?.scheduledTime || reminder?.remindAt || reminder?.time || null
+  const raw = reminder?.scheduledAt || reminder?.taskScheduledAt || reminder?.scheduledTime || reminder?.remindAt || reminder?.time || null
   if (!raw) return null
 
   try {
@@ -91,14 +91,23 @@ function resolveReminderMoment(reminder, tz) {
 }
 
 function formatReminderClock(reminder, tz) {
-  if (reminder?.reminderTime) return reminder.reminderTime
   const parsed = resolveReminderMoment(reminder, tz)
-  return parsed?.isValid?.() ? parsed.format('h:mm A') : null
+  if (parsed?.isValid?.()) return parsed.format('h:mm A')
+  const raw = String(reminder?.reminderTime || '').trim()
+  const match = raw.match(/^(\d{1,2}):(\d{2})$/)
+  if (!match) return null
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  if (hour > 23 || minute > 59) return null
+  return dayjs(`2000-01-01 ${raw}`).format('h:mm A')
 }
 
 function formatReminderDateTime(reminder, tz) {
   const parsed = resolveReminderMoment(reminder, tz)
-  if (parsed?.isValid?.()) return parsed.format('ddd, MMM D • h:mm A')
+  if (parsed?.isValid?.()) {
+    const zoneName = parsed.offsetName?.('short') || parsed.format('Z')
+    return `${parsed.format('ddd, MMM D, YYYY')} • ${parsed.format('h:mm A')} ${zoneName}`
+  }
   return formatReminderClock(reminder, tz)
 }
 
@@ -142,6 +151,10 @@ function buildPlannerUrl(reminder, tz) {
   }
   if (reminder?.id) url.searchParams.set('reminderId', String(reminder.id))
   return url.toString()
+}
+
+export function buildReminderPlannerUrl(reminder, tz) {
+  return buildPlannerUrl(reminder, tz)
 }
 
 function resolveEmailActions(reminders, explicitCtaUrl, tz) {

@@ -656,6 +656,8 @@ async function syncTaskNotification(userId, taskId, payload) {
         date: payload.date,
         reminderTime: payload.reminderTime ?? null,
         scheduledTime: payload.scheduledTime ?? null,
+        scheduledAt: payload.scheduledAt ?? payload.scheduledTime ?? null,
+        reminderAt: payload.reminderAt ?? payload.scheduledTime ?? null,
         reminderChannels: payload.reminderChannels ?? null,
         deliveryChannels: payload.deliveryChannels ?? null,
         channels: payload.channels ?? null,
@@ -669,6 +671,33 @@ async function syncTaskNotification(userId, taskId, payload) {
     return res?.data || null
   } catch (err) {
     console.warn('[TaskSync] notify failed', err?.response?.data || err?.message || err)
+    return null
+  }
+}
+
+export async function syncTaskNotificationsBatch(tasks = [], options = {}) {
+  const user = auth.currentUser
+  const workspaceId = currentWorkspaceId()
+  if (!user?.uid || !workspaceId || !Array.isArray(tasks) || !tasks.length) return null
+  try {
+    const res = await api.post('/tasks/announce-batch', {
+      userId: user.uid,
+      workspaceId,
+      tasks: tasks.map((task) => ({
+        ...task,
+        workspaceId: task.workspaceId || workspaceId,
+        scheduledAt: task.scheduledAt ?? task.scheduledTime ?? null,
+        reminderAt: task.reminderAt ?? task.scheduledTime ?? null,
+      })),
+      schedule: options.schedule !== false,
+      clientNow: new Date().toISOString(),
+      notificationOptions: options.notificationOptions || {},
+    }, {
+      headers: { 'x-workspace-id': workspaceId },
+    })
+    return res?.data || null
+  } catch (err) {
+    console.warn('[TaskSync] batch notification sync failed', err?.response?.data || err?.message || err)
     return null
   }
 }
@@ -700,6 +729,8 @@ export async function addTaskToFirebase(task, options = {}) {
   if ('reminderTime' in task) payload.reminderTime = task.reminderTime ?? null
   if ('timezone' in task && task.timezone) payload.timezone = task.timezone
   if ('scheduledTime' in task) payload.scheduledTime = task.scheduledTime ?? null
+  if ('scheduledAt' in task) payload.scheduledAt = task.scheduledAt ?? task.scheduledTime ?? null
+  if ('reminderAt' in task) payload.reminderAt = task.reminderAt ?? task.scheduledTime ?? null
   if ('time' in task) payload.time = task.time ?? null
   if ('source' in task) payload.source = task.source || 'manual'
   if ('goalId' in task) payload.goalId = task.goalId || null
@@ -779,12 +810,13 @@ export async function addTaskToFirebase(task, options = {}) {
     const docRef = await safeAction(withTimeout(addDoc(scopedTasks, firestorePayload), 10000, 'task create'))
     savedTask = { id: docRef.id, ...firestorePayload }
   }
-  const shouldAwaitNotificationSync = options?.awaitNotificationSync !== false
+  const shouldSyncNotification = options?.skipNotificationSync !== true
+  const shouldAwaitNotificationSync = shouldSyncNotification && options?.awaitNotificationSync !== false
 
   let notifyMeta = null
   if (shouldAwaitNotificationSync) {
     notifyMeta = await syncTaskNotification(user.uid, savedTask.id, savedTask)
-  } else {
+  } else if (shouldSyncNotification) {
     Promise.resolve(syncTaskNotification(user.uid, savedTask.id, savedTask)).catch(() => {})
   }
 

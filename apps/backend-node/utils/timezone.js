@@ -9,7 +9,9 @@ export function formatLocalTime(date, tz) {
   try {
     const zone = tz || (dayjs.tz && dayjs.tz.guess && dayjs.tz.guess()) || 'UTC'
     // Include both date and time for clarity in templates
-    return dayjs(date).tz(zone).format('ddd, MMM D • hh:mm A')
+    const local = dayjs(date).tz(zone)
+    const zoneName = local.offsetName?.('short') || local.format('Z')
+    return `${local.format('ddd, MMM D, YYYY • h:mm A')} ${zoneName}`
   } catch {
     try {
       return new Date(date).toLocaleString([], {

@@ -9,6 +9,8 @@ import { extractReminderTime as extractReminderTimeAI } from "./openaiService.js
 import { formatLocalTime } from "../utils/timezone.js";
 import { listEventsForWindow, getNextMeeting } from "./externalEventsService.js";
 import { createGoalViaService } from "./goalsClient.js";
+import { notifyTaskCreated } from "./notificationService.js";
+import { localDateKey, normalizeTemporalCandidate } from "../utils/scheduling.js";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -319,7 +321,7 @@ function ensureCandidateDate(candidate = {}, context = {}) {
   }
 
   try {
-    candidate.date = dayjs().tz(timezoneId).format("YYYY-MM-DD");
+    candidate.date = localDateKey(context?.runtime?.clientNow || new Date(), timezoneId);
   } catch {
     candidate.date = dayjs().format("YYYY-MM-DD");
   }
@@ -361,6 +363,9 @@ async function fetchRecentTasks(uid, limit = 14, workspaceId = null) {
         category: data.category || "Uncategorized",
         reminderTime: data.reminderTime || null,
         scheduledTime: data.scheduledTime || null,
+        scheduledAt: asIso(data.scheduledAt) || null,
+        reminderAt: asIso(data.reminderAt) || null,
+        timezone: data.timezone || null,
         priority: data.priority || null,
         goalId: data.goalId || null,
         workspaceId: data.workspaceId || null,
@@ -395,6 +400,9 @@ async function fetchRecentTasks(uid, limit = 14, workspaceId = null) {
         category: data.category || "Uncategorized",
         reminderTime: data.reminderTime || null,
         scheduledTime: data.scheduledTime || null,
+        scheduledAt: asIso(data.scheduledAt) || null,
+        reminderAt: asIso(data.reminderAt) || null,
+        timezone: data.timezone || null,
         priority: data.priority || null,
         workspaceId: data.workspaceId || null,
         updatedAt: asIso(data.updatedAt) || asIso(data.createdAt),
@@ -423,7 +431,10 @@ async function fetchUpcomingReminders(uid, limit = 10, workspaceId = null) {
       reminders.push({
         id: doc.id,
         text: data.text || data.task || "",
-        scheduledTime: asIso(data.scheduledTime),
+        scheduledTime: asIso(data.reminderAt || data.scheduledTime),
+        scheduledAt: asIso(data.scheduledAt || data.scheduledTime),
+        reminderAt: asIso(data.reminderAt || data.scheduledTime),
+        timezone: data.timezone || null,
         status: data.status || "scheduled",
         channels: data.channels || [],
         taskId: data.taskId || null,
@@ -444,7 +455,10 @@ async function fetchUpcomingReminders(uid, limit = 10, workspaceId = null) {
         reminders.push({
           id: doc.id,
           text: data.text || data.task || "",
-          scheduledTime: asIso(data.scheduledTime),
+          scheduledTime: asIso(data.reminderAt || data.scheduledTime),
+          scheduledAt: asIso(data.scheduledAt || data.scheduledTime),
+          reminderAt: asIso(data.reminderAt || data.scheduledTime),
+          timezone: data.timezone || null,
           status: data.status || "scheduled",
           channels: data.channels || [],
           taskId: data.taskId || null,
@@ -843,7 +857,7 @@ function describeUpdates(updates = {}) {
   if ("title" in updates) labels.push("title");
   if ("details" in updates) labels.push("details");
   if ("date" in updates) labels.push("date");
-  if ("reminderTime" in updates || "scheduledTime" in updates) labels.push("reminder");
+  if ("reminderTime" in updates || "scheduledTime" in updates || "scheduledAt" in updates || "reminderAt" in updates) labels.push("reminder");
   if ("category" in updates) labels.push("category");
   if ("completed" in updates) labels.push("status");
   if ("goalId" in updates) labels.push("goal link");
@@ -881,8 +895,13 @@ async function updateTaskForUser(uid, payload = {}, context = {}) {
   const nextDate = toYMD(payload.date || payload.dueDate);
   if (nextDate) updates.date = nextDate;
   if (payload.reminderTime !== undefined) updates.reminderTime = payload.reminderTime || null;
-  if (payload.reminderAt) updates.reminderTime = payload.reminderAt;
-  if (payload.scheduledTime) updates.scheduledTime = payload.scheduledTime;
+  if (payload.reminderAt) updates.reminderAt = payload.reminderAt;
+  if (payload.scheduledAt) updates.scheduledAt = payload.scheduledAt;
+  if (payload.scheduledTime) {
+    updates.scheduledTime = payload.scheduledAt || payload.scheduledTime;
+    if (!payload.scheduledAt) updates.scheduledAt = payload.scheduledTime;
+    if (!payload.reminderAt) updates.reminderAt = payload.scheduledTime;
+  }
   if (payload.channels) updates.reminderChannels = payload.channels;
   if (payload.reminderChannels) updates.reminderChannels = payload.reminderChannels;
   if (Object.prototype.hasOwnProperty.call(payload, "goalId")) {
@@ -898,6 +917,20 @@ async function updateTaskForUser(uid, payload = {}, context = {}) {
     }
   }
   if (payload.completed === false) updates.completed = false;
+
+  const temporalFieldsChanged =
+    Object.prototype.hasOwnProperty.call(updates, "date") ||
+    Object.prototype.hasOwnProperty.call(updates, "reminderTime");
+  const hasExplicitTemporalInstant =
+    Object.prototype.hasOwnProperty.call(updates, "scheduledAt") ||
+    Object.prototype.hasOwnProperty.call(updates, "reminderAt") ||
+    Object.prototype.hasOwnProperty.call(updates, "scheduledTime");
+  if (temporalFieldsChanged && !hasExplicitTemporalInstant) {
+    // Force the scheduler to derive both instants from the new local date/time.
+    updates.scheduledTime = null;
+    updates.scheduledAt = null;
+    updates.reminderAt = null;
+  }
 
   if (!Object.keys(updates).length) {
     return {
@@ -927,6 +960,8 @@ async function updateTaskForUser(uid, payload = {}, context = {}) {
     "date",
     "reminderTime",
     "scheduledTime",
+    "scheduledAt",
+    "reminderAt",
     "reminderChannels",
     "channels",
     "deliveryChannels",
@@ -965,9 +1000,13 @@ async function updateTaskForUser(uid, payload = {}, context = {}) {
       if (
         (Object.prototype.hasOwnProperty.call(updates, "date") ||
           Object.prototype.hasOwnProperty.call(updates, "reminderTime")) &&
-        !Object.prototype.hasOwnProperty.call(updates, "scheduledTime")
+        !Object.prototype.hasOwnProperty.call(updates, "scheduledTime") &&
+        !Object.prototype.hasOwnProperty.call(updates, "scheduledAt") &&
+        !Object.prototype.hasOwnProperty.call(updates, "reminderAt")
       ) {
         reminderTask.scheduledTime = null;
+        reminderTask.scheduledAt = null;
+        reminderTask.reminderAt = null;
       }
       await scheduleTaskReminder(uid, reminderTask, reminderTask, {
         source: "planner-assistant-update",
@@ -1300,6 +1339,17 @@ async function createTaskFromAction(uid, payload = {}, context = {}) {
       candidate.title = cleanedTitle;
       ensureCandidateDate(candidate, context);
 
+      const normalizedCandidate = normalizeTemporalCandidate(candidate, {
+        input: context?.runtime?.lastMessage || candidate.rawPhrase || candidate.timeHint || "",
+        timezone: resolveCandidateTimezone(candidate, context),
+        now: context?.runtime?.clientNow || null,
+      });
+      if (normalizedCandidate.temporalError === "weekday_mismatch") {
+        skipped.push({ reason: "weekday_mismatch", title: candidate.title, date: candidate.date || null });
+        continue;
+      }
+      Object.assign(candidate, normalizedCandidate);
+
       const titleKey = normalizeTaskTitleKey(candidate.title);
       const dateKey = candidate.date ? toYMD(candidate.date) : null;
       if (titleKey) {
@@ -1339,7 +1389,9 @@ async function createTaskFromAction(uid, payload = {}, context = {}) {
 
       const task = await createTask(uid, candidate, {
         origin: "planner-assistant",
-        silent: candidate.silent === true,
+        // Planner actions can contain several tasks. Send one digest after all
+        // task writes complete instead of one email per task.
+        silent: true,
         notificationOptions: { reason: "planner-assistant" },
         workspaceId,
         resolveWorkspaceId: async () => workspaceId,
@@ -1361,10 +1413,19 @@ async function createTaskFromAction(uid, payload = {}, context = {}) {
       knownTasks.push(task);
     }
 
+    if (created.length && payload.silent !== true) {
+      await notifyTaskCreated(uid, created, {
+        reason: "planner-assistant",
+        timezone: resolveCandidateTimezone(payload, context),
+        idempotencyKey: `planner-task-created:${created.map((task) => task.id).sort().join(",")}`,
+      });
+    }
+
     const duplicateSkips = skipped.filter(
       (item) => item.reason === "already_exists" || item.reason === "duplicate_payload",
     );
     const invalidSkips = skipped.filter((item) => item.reason === "missing_title");
+    const temporalSkips = skipped.filter((item) => item.reason === "weekday_mismatch");
 
     let skipNote = "";
     if (duplicateSkips.length === 1) {
@@ -1379,6 +1440,8 @@ async function createTaskFromAction(uid, payload = {}, context = {}) {
       skipNote = "Skipped a task because it was missing a title.";
     } else if (invalidSkips.length > 1) {
       skipNote = `Skipped ${invalidSkips.length} tasks because they were missing titles.`;
+    } else if (temporalSkips.length) {
+      skipNote = `Skipped ${temporalSkips.length} task${temporalSkips.length === 1 ? "" : "s"} because the weekday did not match the date.`;
     }
 
     if (!created.length) {

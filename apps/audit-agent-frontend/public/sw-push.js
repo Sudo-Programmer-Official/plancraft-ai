@@ -13,6 +13,7 @@ self.addEventListener('push', (event) => {
       reminderType: meta.reminderType || null,
       reminderId: meta.reminderId || null,
       taskId: meta.taskId || null,
+      link: meta.link || meta.url || meta.plannerUrl || null,
     }
     // Also tell any open app window, so it can show the reminder in-app.
     const notifyClients = clients
@@ -36,7 +37,7 @@ self.addEventListener('notificationclick', (event) => {
   if (data.reminderType) params.set('pc_rtype', data.reminderType)
   if (data.taskId) params.set('pc_task', '1')
   const query = params.toString()
-  const url = query ? `/?${query}` : '/' // landing route inside the app
+  const url = data.link || (query ? `/?${query}` : '/') // task/reminder deep link when available
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {

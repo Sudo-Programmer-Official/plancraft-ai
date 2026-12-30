@@ -90,7 +90,7 @@ export function toUtcIso(dateStr, timeStr, tz) {
       const dStr = String(d).padStart(2, '0')
       const hhStr = String(hh || 0).padStart(2, '0')
       const mmStr = String(mm || 0).padStart(2, '0')
-      return dayjs.tz(`${yStr}-${mStr}-${dStr} ${hhStr}:${mmStr}`, zone, true).utc().toISOString()
+      return dayjs.tz(`${yStr}-${mStr}-${dStr} ${hhStr}:${mmStr}`, zone).utc().toISOString()
     }
   } catch {}
 
@@ -111,7 +111,7 @@ export function ensureUtcIso(isoLike, tz) {
     }
     const zone = tz || getUserTz()
     if (typeof dayjs !== 'undefined' && dayjs?.tz) {
-      return dayjs.tz(s, zone, true).utc().toISOString()
+      return dayjs.tz(s, zone).utc().toISOString()
     }
     // best-effort fallback
     return new Date(s).toISOString()
@@ -131,7 +131,7 @@ export function aiIsoToLocalWall(aiIso, tz) {
     const m = s.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}):(\d{2})/)
     if (m && typeof dayjs !== 'undefined' && dayjs?.tz) {
       const date = m[1]; const hh = m[2]; const mm = m[3]
-      return dayjs.tz(`${date} ${hh}:${mm}`, zone, true)
+      return dayjs.tz(`${date} ${hh}:${mm}`, zone)
     }
     if (typeof dayjs !== 'undefined') return dayjs.utc(s).tz(zone)
     return null

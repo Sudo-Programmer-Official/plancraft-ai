@@ -80,6 +80,8 @@ function toTaskPayload(task = {}) {
     date: task.date || task.dueDate || null,
     reminderTime: task.reminderTime || task.time || null,
     scheduledTime: task.scheduledTime || task.when || null,
+    scheduledAt: task.scheduledAt || null,
+    reminderAt: task.reminderAt || null,
     repeat: task.repeat && typeof task.repeat === "object" ? task.repeat : null,
     reminder: task.reminder && typeof task.reminder === "object" ? task.reminder : null,
     reminderOffsetDays: Number.isFinite(task.reminderOffsetDays) ? task.reminderOffsetDays : null,
@@ -235,10 +237,14 @@ router.post("/announce", requireWorkspaceEditor, async (req, res) => {
         taskId: base?.id || task?.id || null,
       });
     }
+    base.timezone = base.timezone || req.body?.timezone || req.headers?.["x-user-tz"] || "UTC";
     const reminderPayload = base;
 
     try {
-      await notifyTaskCreated(userId, [base], notificationOptions);
+      await notifyTaskCreated(userId, [base], {
+        ...notificationOptions,
+        idempotencyKey: notificationOptions.idempotencyKey || `task-created:${base.id}`,
+      });
     } catch (err) {
       console.error("[TaskRoutes] notifyTaskCreated failed", err?.message || err);
     }
@@ -247,7 +253,7 @@ router.post("/announce", requireWorkspaceEditor, async (req, res) => {
     if (schedule !== false) {
       scheduled = await scheduleTaskReminder(userId, base, reminderPayload, {
         source: "task_sync",
-        timezone: task?.timezone || task?.tz,
+          timezone: base.timezone,
         clientNow,
         force: schedule === true,
       });
@@ -260,12 +266,67 @@ router.post("/announce", requireWorkspaceEditor, async (req, res) => {
             id: scheduled.id || null,
             scheduledTime:
               scheduled.scheduledTime?.toISOString?.() || scheduled.scheduledTime || null,
+            scheduledAt:
+              scheduled.scheduledAt?.toISOString?.() || scheduled.scheduledAt || null,
+            reminderAt:
+              scheduled.reminderAt?.toISOString?.() || scheduled.reminderAt || null,
           }
         : null,
     });
   } catch (err) {
     console.error("[TaskRoutes] announce failed", err?.message || err);
     return res.status(500).json({ error: "Failed to sync notifications" });
+  }
+});
+
+router.post("/announce-batch", requireWorkspaceEditor, async (req, res) => {
+  try {
+    const { userId, tasks = [], schedule = true, notificationOptions = {}, clientNow } = req.body || {};
+    if (!userId || !Array.isArray(tasks) || !tasks.length) {
+      return res.json({ success: true, scheduled: 0, notified: false });
+    }
+    const workspaceId = selectWorkspaceId(req);
+    if (!workspaceId) return res.status(400).json({ error: "workspaceId is required" });
+
+    const bases = tasks
+      .filter((task) => task && (task.id || task.title))
+      .map((task) => ({
+        ...toTaskPayload(task),
+        workspaceId: task.workspaceId || workspaceId,
+        timezone: task.timezone || req.body?.timezone || req.headers?.["x-user-tz"] || "UTC",
+      }));
+    if (!bases.length) return res.json({ success: true, scheduled: 0, notified: false });
+
+    await notifyTaskCreated(userId, bases, {
+      ...notificationOptions,
+      idempotencyKey:
+        notificationOptions.idempotencyKey ||
+        `task-created-batch:${bases.map((task) => task.id).filter(Boolean).sort().join(",")}`,
+    });
+
+    const scheduled = [];
+    if (schedule !== false) {
+      for (const base of bases) {
+        const reminder = await scheduleTaskReminder(userId, base, base, {
+          source: "task_sync_batch",
+          timezone: base.timezone,
+          clientNow,
+        });
+        if (reminder) {
+          scheduled.push({
+            taskId: base.id || null,
+            id: reminder.id || null,
+            scheduledTime: reminder.scheduledTime?.toISOString?.() || reminder.scheduledTime || null,
+            scheduledAt: reminder.scheduledAt?.toISOString?.() || reminder.scheduledAt || null,
+            reminderAt: reminder.reminderAt?.toISOString?.() || reminder.reminderAt || null,
+          });
+        }
+      }
+    }
+    return res.json({ success: true, scheduled: scheduled.length, reminders: scheduled, notified: true });
+  } catch (err) {
+    console.error("[TaskRoutes] announce-batch failed", err?.message || err);
+    return res.status(500).json({ error: "Failed to sync task notifications" });
   }
 });
 

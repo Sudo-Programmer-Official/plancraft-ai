@@ -5,6 +5,12 @@ import { db } from "./firebaseAdmin.js";
 import { notifyTaskCreated } from "./notificationService.js";
 import { createReminderFromText } from "./reminderService.js";
 import {
+  extractTimeParts,
+  localWallTimeToUtcIso,
+  normalizeTimezone,
+  toUtcIso,
+} from "../utils/scheduling.js";
+import {
   ensureTaskNode,
   ensureDocNode,
   ensureChunkNode,
@@ -157,36 +163,6 @@ function coerceDate(input) {
   }
 }
 
-function toUtcIso(value, timezoneHint) {
-  const date = coerceDate(value);
-  if (date) return date.toISOString();
-
-  if (typeof value !== "string") return null;
-  const token = value.trim();
-  if (!token) return null;
-
-  try {
-    if (/[zZ]|[+-]\d\d:?\d\d$/.test(token)) {
-      const iso = new Date(token);
-      if (!Number.isNaN(iso.getTime())) return iso.toISOString();
-      const parsed = dayjs(token);
-      if (parsed.isValid()) return parsed.utc().toISOString();
-    }
-
-    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(token) && timezoneHint) {
-      const normalized = token.replace("T", " ").replace(/\.\d+/, "");
-      const parsed = dayjs.tz(normalized, timezoneHint, true);
-      if (parsed.isValid()) return parsed.utc().toISOString();
-    }
-
-    const fallback = new Date(token);
-    if (!Number.isNaN(fallback.getTime())) return fallback.toISOString();
-  } catch {
-    /* noop */
-  }
-  return null;
-}
-
 function buildIsoFromDateTime(dateToken, timeToken, timezone) {
   const dateStr = String(dateToken || "").trim();
   const timeStr = String(timeToken || "").trim();
@@ -194,7 +170,7 @@ function buildIsoFromDateTime(dateToken, timeToken, timezone) {
   const tz = typeof timezone === "string" && timezone.trim() ? timezone.trim() : "UTC";
 
   try {
-    const parsed = dayjs.tz(`${dateStr} ${timeStr}`, tz, true);
+    const parsed = dayjs.tz(`${dateStr} ${timeStr}`, tz);
     if (parsed.isValid()) return parsed.utc().toISOString();
   } catch {
     /* noop */
@@ -228,10 +204,9 @@ function resolveReminderTimezone(task = {}, payload = {}, overrides = {}) {
 function resolveReminderIso(task = {}, payload = {}, timezone) {
   const tz = timezone || resolveReminderTimezone(task, payload, {});
   const directTokens = [
-    payload.scheduledTime,
-    payload.when,
     payload.reminderAt,
-    task.scheduledTime,
+    task.reminderAt,
+    payload.when,
   ];
 
   for (const token of directTokens) {
@@ -246,10 +221,54 @@ function resolveReminderIso(task = {}, payload = {}, timezone) {
     null;
   const dateToken = payload.date || task.date || null;
   if (reminderTime && dateToken) {
-    const iso = buildIsoFromDateTime(dateToken, reminderTime, tz);
+    const offsetDays = normalizeReminderOffsetDays(
+      payload.reminderOffsetDays ?? task.reminderOffsetDays,
+      0,
+    ) || 0;
+    const reminderDate = offsetDays > 0
+      ? dayjs(dateToken).subtract(offsetDays, "day").format("YYYY-MM-DD")
+      : dateToken;
+    const iso = buildIsoFromDateTime(reminderDate, reminderTime, tz);
+    if (iso) return iso;
+  }
+  for (const token of [payload.scheduledTime, task.scheduledTime]) {
+    const iso = toUtcIso(token, tz);
     if (iso) return iso;
   }
   return null;
+}
+
+export function resolveCanonicalSchedule(payload = {}, timezone) {
+  const tz = normalizeTimezone(timezone);
+  let date = toYMD(payload.date || payload.dueDate);
+  let scheduledAt = toUtcIso(payload.scheduledAt, tz);
+
+  const clock = payload.taskTime || payload.time || payload.reminderTime || null;
+  if (!scheduledAt && date && clock) {
+    scheduledAt = localWallTimeToUtcIso(date, extractTimeParts(clock), tz);
+  }
+  if (!scheduledAt) scheduledAt = toUtcIso(payload.scheduledTime, tz);
+  if (scheduledAt && !payload.date) {
+    date = dayjs(scheduledAt).tz(tz).format("YYYY-MM-DD");
+  }
+
+  const offsetDays = normalizeReminderOffsetDays(payload.reminderOffsetDays, 0) || 0;
+  let reminderAt = toUtcIso(payload.reminderAt, tz);
+  if (!reminderAt && scheduledAt) {
+    if (offsetDays > 0 && date && clock) {
+      const reminderDate = dayjs(date).subtract(offsetDays, "day").format("YYYY-MM-DD");
+      reminderAt = localWallTimeToUtcIso(reminderDate, extractTimeParts(clock), tz);
+    } else {
+      reminderAt = scheduledAt;
+    }
+  }
+
+  return {
+    timezone: tz,
+    date,
+    scheduledAt,
+    reminderAt,
+  };
 }
 
 function shouldScheduleReminder(task = {}, payload = {}, options = {}) {
@@ -261,9 +280,26 @@ function shouldScheduleReminder(task = {}, payload = {}, options = {}) {
       payload?.scheduledTime ||
       payload?.when ||
       payload?.reminderAt ||
+      payload?.scheduledAt ||
       task?.reminderTime ||
-      task?.scheduledTime
+      task?.scheduledTime ||
+      task?.reminderAt ||
+      task?.scheduledAt
   );
+}
+
+function resolveTaskEventIso(task = {}, payload = {}, timezone) {
+  const explicit = toUtcIso(task.scheduledAt || payload.scheduledAt, timezone);
+  if (explicit) return explicit;
+
+  const date = task.date || payload.date || payload.dueDate || null;
+  const clock = task.reminderTime || payload.reminderTime || payload.taskTime || payload.time || null;
+  if (date && clock) {
+    const derived = buildIsoFromDateTime(date, clock, timezone);
+    if (derived) return derived;
+  }
+
+  return toUtcIso(payload.scheduledTime || task.scheduledTime, timezone);
 }
 
 export async function scheduleTaskReminder(userId, task, payload = {}, options = {}) {
@@ -277,6 +313,7 @@ export async function scheduleTaskReminder(userId, task, payload = {}, options =
       console.warn("[TaskService] Unable to resolve reminder time for task", task?.id || payload?.id || "unknown");
       return null;
     }
+    const eventIso = resolveTaskEventIso(task, payload, timezone);
 
     const channels = normalizeReminderChannels(
       payload.deliveryChannels,
@@ -293,6 +330,8 @@ export async function scheduleTaskReminder(userId, task, payload = {}, options =
       channels || undefined,
       {
         scheduledTime: iso,
+        scheduledAt: eventIso || iso,
+        reminderAt: iso,
         timezone,
         taskId: task.id || payload.id || null,
         workspaceId: task.workspaceId || payload.workspaceId || options.workspaceId || null,
@@ -422,6 +461,10 @@ export async function createTask(userId, payload = {}, options = {}) {
   const reminderOffsetDays = normalizeReminderOffsetDays(payload.reminderOffsetDays, null);
   const repeatMeta = sanitizeRepeatMeta(payload.repeatMeta);
   const reminder = sanitizeReminderConfig(payload.reminder, reminderOffsetDays);
+  const schedule = resolveCanonicalSchedule(
+    payload,
+    payload.timezone || options.timezone || process.env.DEFAULT_USER_TIMEZONE || "UTC",
+  );
 
   const doc = {
     title: title.slice(0, 160),
@@ -430,7 +473,7 @@ export async function createTask(userId, payload = {}, options = {}) {
     category: sanitizeString(payload.category || payload.categoryName || "Uncategorized", "Uncategorized"),
     logs: Array.isArray(payload.logs) ? payload.logs.slice(0, 10) : [],
     attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
-    date: toYMD(payload.date || payload.dueDate),
+    date: schedule.date,
     reminderTime: payload.reminderTime || payload.time || null,
     channels: Array.isArray(payload.channels) ? payload.channels : null,
     reminderChannels: Array.isArray(payload.reminderChannels)
@@ -443,9 +486,13 @@ export async function createTask(userId, payload = {}, options = {}) {
     priority: payload.priority || null,
     duration: Number.isFinite(payload.duration) ? payload.duration : null,
     estimate_minutes: Number.isFinite(payload.estimate_minutes) ? payload.estimate_minutes : null,
-    scheduledTime: payload.scheduledTime || null,
+    // `scheduledTime` remains as a backwards-compatible event-time alias.
+    // New code must use scheduledAt for the task and reminderAt for dispatch.
+    scheduledTime: schedule.scheduledAt || null,
+    scheduledAt: schedule.scheduledAt ? new Date(schedule.scheduledAt) : null,
+    reminderAt: schedule.reminderAt ? new Date(schedule.reminderAt) : null,
     metadata,
-    timezone: payload.timezone || options.timezone || null,
+    timezone: schedule.timezone,
     source: sanitizeString(payload.source || options.origin || "planner-assistant", "planner-assistant"),
     parentTaskId: sanitizeString(payload.parentTaskId || "", "") || null,
     parentTaskTitle: sanitizeString(payload.parentTaskTitle || "", "").slice(0, 160) || null,
@@ -488,6 +535,8 @@ export async function createTask(userId, payload = {}, options = {}) {
 
   if (!doc.link) delete doc.link;
   if (!doc.scheduledTime) delete doc.scheduledTime;
+  if (!doc.scheduledAt) delete doc.scheduledAt;
+  if (!doc.reminderAt) delete doc.reminderAt;
   if (!doc.channels) delete doc.channels;
   if (!doc.reminderTime) delete doc.reminderTime;
   if (!doc.reminderChannels) delete doc.reminderChannels;
@@ -538,7 +587,10 @@ export async function createTask(userId, payload = {}, options = {}) {
   if (!options.silent) {
     try {
       const notificationOptions = options.notificationOptions || {};
-      await notifyTaskCreated(uid, [task], notificationOptions);
+      await notifyTaskCreated(uid, [task], {
+        ...notificationOptions,
+        idempotencyKey: notificationOptions.idempotencyKey || `task-created:${task.id}`,
+      });
     } catch (err) {
       console.error("[TaskService] sendTaskNotification failed", err?.message || err);
     }
@@ -619,6 +671,14 @@ export async function createTask(userId, payload = {}, options = {}) {
   }
 
   return scheduledReminder
-    ? { ...task, scheduledReminder: { id: scheduledReminder.id, scheduledTime: scheduledReminder.scheduledTime } }
+    ? {
+        ...task,
+        scheduledReminder: {
+          id: scheduledReminder.id,
+          scheduledTime: scheduledReminder.scheduledTime,
+          reminderAt: scheduledReminder.reminderAt || scheduledReminder.scheduledTime,
+          scheduledAt: scheduledReminder.scheduledAt || task.scheduledAt || task.scheduledTime || null,
+        },
+      }
     : task;
 }

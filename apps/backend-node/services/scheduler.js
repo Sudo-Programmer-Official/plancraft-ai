@@ -36,7 +36,8 @@ export async function initScheduler() {
       if (data?.status && String(data.status).toLowerCase() !== 'scheduled') return
       const reminder = { id: doc.id, ...data }
       queueReminder(reminder)
-      console.log(`[Scheduler] Queued reminder on boot id=${doc.id} taskId=${data?.taskId || 'n/a'} at=${(data?.scheduledTime?.toDate ? data.scheduledTime.toDate() : data.scheduledTime)?.toISOString?.() || data?.scheduledTime}`)
+      const dispatchAt = data?.reminderAt || data?.scheduledTime
+      console.log(`[Scheduler] Queued reminder on boot id=${doc.id} taskId=${data?.taskId || 'n/a'} at=${(dispatchAt?.toDate ? dispatchAt.toDate() : dispatchAt)?.toISOString?.() || dispatchAt}`)
       count++
     })
     console.log(`📅 Loaded ${count} reminders into scheduler`)

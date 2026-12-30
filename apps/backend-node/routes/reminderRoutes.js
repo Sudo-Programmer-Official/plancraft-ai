@@ -287,7 +287,9 @@ async function handleBatchRequest(req, res) {
           userId: String(userId),
           taskId: entry.taskId ? String(entry.taskId) : null,
           text: entry.text,
+          scheduledAt: entry.scheduledAt,
           scheduledTime,
+          reminderAt: scheduledTime,
           timezone: entry.timezone || tzHeader,
           channels: channelsToPersist,
           type: entry.type || null,
@@ -306,6 +308,10 @@ async function handleBatchRequest(req, res) {
           channels: payload.channels,
           type: payload.type || null,
           priority: payload.priority || null,
+          // Keep the original event instant separate from the jittered
+          // dispatch instant used by the scheduler.
+          scheduledAt: payload.scheduledAt,
+          reminderAt: scheduledDate,
           scheduledTime: scheduledDate,
           createdAt: new Date(),
           status: 'scheduled',
@@ -325,8 +331,9 @@ async function handleBatchRequest(req, res) {
 
         // Mirror reminderTime to task document for UI freshness
         try {
-          if (payload.taskId && scheduledDate instanceof Date && !isNaN(scheduledDate.getTime())) {
-            const hhmm = dayjs.utc(scheduledDate.toISOString()).tz(payload.timezone || tzHeader).format('HH:mm')
+          const eventDate = payload.scheduledAt instanceof Date ? payload.scheduledAt : scheduledDate
+          if (payload.taskId && eventDate instanceof Date && !isNaN(eventDate.getTime())) {
+            const hhmm = dayjs.utc(eventDate.toISOString()).tz(payload.timezone || tzHeader).format('HH:mm')
             await db.collection('tasks').doc(String(payload.taskId)).set({
               reminderTime: hhmm,
               updatedAt: new Date(),

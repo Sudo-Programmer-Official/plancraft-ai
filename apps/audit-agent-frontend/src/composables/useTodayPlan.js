@@ -23,7 +23,7 @@ function parseLocalMoment(value, tz) {
       const base = dayjs(value)
       return base.isValid() ? base.tz(tz) : null
     }
-    const parsed = dayjs.tz(value, tz, true)
+    const parsed = dayjs.tz(value, tz)
     return parsed.isValid() ? parsed : null
   } catch {
     return null

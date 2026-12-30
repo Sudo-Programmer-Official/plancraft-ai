@@ -434,7 +434,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 /* ---------------- Services ---------------- */
 import { generateTasksFromText, extractReminderTime } from '@/services/aiService'
-import { addTaskToFirebase } from '@/services/firebaseService'
+import { addTaskToFirebase, syncTaskNotificationsBatch } from '@/services/firebaseService'
 import {
   getPreferences as getUserPreferences,
   getReminderPreferences,
@@ -1534,7 +1534,7 @@ function parseLocalMoment(value, tz) {
       const base = dayjs(value)
       return base.isValid() ? base.tz(tz) : null
     }
-    const parsed = dayjs.tz(value, tz, true)
+    const parsed = dayjs.tz(value, tz)
     return parsed.isValid() ? parsed : null
   } catch {
     return null
@@ -1644,7 +1644,9 @@ async function generateTasks() {
       if (parsedLocal) {
         const localMoment = parseLocalMoment(parsedLocal, tz)
         if (localMoment && localMoment.isValid()) {
-          scheduledUtc = coerceFutureReminderIso(localMoment.utc().toISOString(), { timezoneOverride: tz })
+          // Preserve explicitly requested past dates; the backend's expired
+          // reminder policy handles stale dispatches without rewriting intent.
+          scheduledUtc = localMoment.utc().toISOString()
           const scheduledMoment = dayjs.utc(scheduledUtc).tz(tz)
           if (!autoPlanDate) autoPlanDate = scheduledMoment.format('YYYY-MM-DD')
           if (!autoReminderTime) autoReminderTime = scheduledMoment.format('HH:mm')
@@ -1654,6 +1656,8 @@ async function generateTasks() {
         ...item,
         parsedTimeLocal: parsedLocal,
         scheduledTime: scheduledUtc,
+        scheduledAt: scheduledUtc,
+        reminderAt: scheduledUtc,
         timezone: tz,
         reminderTime: scheduledUtc ? dayjs.utc(scheduledUtc).tz(tz).format('HH:mm') : null,
       })
@@ -1719,7 +1723,10 @@ async function generateTasks() {
         rawPhrase: task.rawPhrase || task.title,
         details: task.details || '',
         category: task.category || 'Uncategorized',
+        date: task.date || selectedDate.value,
         scheduledTime: task.scheduledTime,
+        scheduledAt: task.scheduledAt || task.scheduledTime,
+        reminderAt: task.reminderAt || task.scheduledTime,
         timezone: tz,
         reminderTime: task.reminderTime,
         timeHint: task.timeHint,
@@ -1787,15 +1794,17 @@ async function persistPreparedTasks(prepared = []) {
     prepared.map(async (task, idx) => {
       const payload = {
         ...task,
-        date: selectedDate.value,
+        date: task.date || selectedDate.value,
         order: baseOrder + idx,
         completed: false,
       }
       if (!payload.attachments || !payload.attachments.length) delete payload.attachments
       if (payload.metadata && !Object.keys(payload.metadata || {}).length) delete payload.metadata
-      return await addTaskToFirebase(payload, { awaitNotificationSync: false })
+      return await addTaskToFirebase(payload, { skipNotificationSync: true })
     }),
   )
+
+  await syncTaskNotificationsBatch(saved)
 
   logTimeBrainDialog('generate:persist:completed', { saved: saved.length })
   ElNotification({
@@ -1912,16 +1921,16 @@ async function save() {
     typeof tzCandidate === 'string' && tzCandidate.includes('/')
       ? tzCandidate
       : getUserTimezone()
-  const baseIso = reminderToSave
+  const scheduledAtIso = reminderToSave
+    ? buildLocalIso(dateToSave, reminderToSave)
+    : props.task?.scheduledAt || props.task?.scheduledTime || null
+  const reminderAtIso = reminderToSave
     ? computeReminderScheduleIso({
         date: dateToSave,
         reminderTime: reminderToSave,
         timezone: reminderTimezone,
         reminderOffsetDays: reminderOffsetToSave || 0,
       }) || buildLocalIso(dateToSave, reminderToSave)
-    : null
-  const scheduledIso = baseIso
-    ? enforceFutureReminder(baseIso, { allowDateChange: !props.lockDate })
     : null
 
   const channelsToSave = setReminder.value ? computeReminderChannels() : []
@@ -1943,7 +1952,11 @@ async function save() {
     ...(reminderConfigToSave !== null || (props.task && 'reminder' in props.task)
       ? { reminder: reminderConfigToSave }
       : {}),
-    scheduledTime: scheduledIso,
+    // Keep the legacy alias for older UI code, but persist separate event and
+    // dispatch instants so an offset reminder cannot move the exam itself.
+    scheduledTime: scheduledAtIso,
+    scheduledAt: scheduledAtIso,
+    reminderAt: reminderAtIso || scheduledAtIso,
     reminderChannels: deliveryChannelsToSave,
     deliveryChannels: deliveryChannelsToSave,
     channels: deliveryChannelsToSave,

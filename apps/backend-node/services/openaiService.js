@@ -471,9 +471,9 @@ export async function extractReminderTime(input, { nowISO, timezone: tzOpt, time
         const hh = m[2]
         const mm = m[3]
         const ss = m[4] || '00'
-        return dayjs.tz(`${date} ${hh}:${mm}:${ss}`, tz, true).utc().toISOString()
+        return dayjs.tz(`${date} ${hh}:${mm}:${ss}`, tz).utc().toISOString()
       }
-      return dayjs.tz(s, tz, true).utc().toISOString()
+      return dayjs.tz(s, tz).utc().toISOString()
     } catch {
       try { return new Date(val).toISOString() } catch { return null }
     }

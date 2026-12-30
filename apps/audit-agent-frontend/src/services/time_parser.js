@@ -53,7 +53,9 @@ function normalizeConfidence(value) {
 function normalizeLocalTime(value, tz) {
   if (!value) return null
   try {
-    const parsed = dayjs(value).tz(tz)
+    const text = String(value)
+    const hasZone = /[zZ]|[+-]\d\d:?\d\d$/.test(text)
+    const parsed = hasZone ? dayjs(text).tz(tz) : dayjs.tz(text, tz)
     if (!parsed.isValid()) return null
     return parsed.format('YYYY-MM-DDTHH:mm:ssZ')
   } catch {

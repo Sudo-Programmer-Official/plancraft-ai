@@ -13,6 +13,8 @@ import { notifyReminderDue } from "./notificationService.js";
 import { formatLocalTime } from "../utils/timezone.js";
 import { extractTime } from "../utils/timeParser.js";
 import { trackServerEventAsync } from "./analyticsService.js";
+import { buildReminderPlannerUrl } from "./notificationTemplates.js";
+import { classifyReminderDispatch } from "../utils/scheduling.js";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -50,6 +52,9 @@ const DEFAULT_CHANNELS =
     : ["pwa", "whatsapp"];
 const MAX_DELAY_MS = 24 * 60 * 60 * 1000;
 const REMINDER_DISPATCH_LOCK_TTL_MS = 15 * 60 * 1000;
+// Stale reminders are intentionally not delivered after a worker restart.
+// This prevents a wrong date or a long outage from producing a notification burst.
+export const EXPIRED_REMINDER_POLICY = "expire_without_delivery";
 
 function coerceDateValue(input) {
   if (!input && input !== 0) return null;
@@ -267,7 +272,7 @@ function ensureUtcIso(isoLike, tzOpt) {
     const hasZone = /[zZ]|[+-]\d\d:?\d\d$/.test(s);
     if (hasZone) return dayjs(s).utc().toISOString();
     const tz = tzOpt || "UTC";
-    return dayjs.tz(s, tz, true).utc().toISOString();
+    return dayjs.tz(s, tz).utc().toISOString();
   } catch {
     try {
       return new Date(isoLike).toISOString();
@@ -289,11 +294,11 @@ function isoAsLocalWallToUtc(isoLike, tzOpt) {
       const mm = m[3];
       const ss = m[4] || "00";
       return dayjs
-        .tz(`${date} ${hh}:${mm}:${ss}`, tz, true)
+        .tz(`${date} ${hh}:${mm}:${ss}`, tz)
         .utc()
         .toISOString();
     }
-    return dayjs.tz(s, tz, true).utc().toISOString();
+    return dayjs.tz(s, tz).utc().toISOString();
   } catch {
     try {
       return new Date(isoLike).toISOString();
@@ -385,16 +390,18 @@ export async function createReminderFromText(
       : null;
   const nowMs = nowOverride?.getTime() ?? Date.now();
 
-  // Prefer concrete scheduledTime if provided (assumed already UTC or with zone)
-  if (options?.scheduledTime) {
+  // Prefer the dispatch instant when the caller has already normalized it.
+  // scheduledTime remains the backwards-compatible alias for reminderAt.
+  const dispatchInput = options?.reminderAt || options?.scheduledTime;
+  if (dispatchInput) {
     try {
-      when = new Date(options.scheduledTime);
+      when = new Date(dispatchInput);
       if (!(when instanceof Date) || isNaN(when.getTime()))
-        throw new Error("Invalid scheduledTime");
+        throw new Error("Invalid reminderAt");
       parsed = { task: text, time: when.toISOString() };
     } catch (e) {
       console.warn(
-        "[ReminderService:parse] Invalid scheduledTime, falling back to GPT:",
+        "[ReminderService:parse] Invalid reminderAt, falling back to GPT:",
         e?.message,
       );
     }
@@ -493,6 +500,10 @@ export async function createReminderFromText(
   const reminder = {
     task: String(parsed.task || text),
     scheduledTime: when,
+    reminderAt: when,
+    scheduledAt: options?.scheduledAt
+      ? coerceDateValue(options.scheduledAt)
+      : when,
     userId: String(userId),
     channels: reminderChannels,
     deliveryChannels: reminderChannels.slice(),
@@ -595,7 +606,7 @@ export async function createReminderFromText(
 // ---------------------------------------------
 // 2️⃣ SEND REMINDER (Triggered by Scheduler)
 // ---------------------------------------------
-export async function sendReminder(reminder) {
+export async function sendReminder(reminder, { allowDue = false } = {}) {
   const reminderId = String(reminder?.id || reminder?._id || "");
   if (!reminderId) {
     console.warn(
@@ -603,6 +614,40 @@ export async function sendReminder(reminder) {
     );
     return;
   }
+  const channels = Array.isArray(reminder?.channels) ? reminder.channels : [];
+  const userId = String(reminder?.userId || "");
+  const task = String(reminder?.task || "");
+  const nowMs = Date.now();
+  const scheduledDate =
+    coerceDateValue(
+      reminder?.reminderAt ||
+        reminder?.scheduledTime ||
+        reminder?.remindAt ||
+        reminder?.remind_at ||
+        reminder?.time ||
+        null,
+    ) || null;
+  const dispatchState = classifyReminderDispatch(scheduledDate, nowMs);
+  if (dispatchState.state === "future") {
+    console.warn("[ReminderService:delivery] Refusing premature reminder dispatch", {
+      id: reminderId,
+      reminderAt: scheduledDate.toISOString(),
+    });
+    return;
+  }
+  if (dispatchState.state === "overdue" && !allowDue) {
+    await db.collection("reminders").doc(reminderId).set(
+      { status: "expired", expiredAt: new Date(), dispatchingAt: null },
+      { merge: true },
+    );
+    console.info("[ReminderService:delivery] Expired reminder skipped", {
+      id: reminderId,
+      reminderAt: scheduledDate.toISOString(),
+      policy: EXPIRED_REMINDER_POLICY,
+    });
+    return;
+  }
+
   const lock = await acquireReminderDispatchLock(reminderId);
   if (!lock?.acquired) {
     console.log("[ReminderService:delivery] Skipping duplicate dispatch", {
@@ -611,20 +656,10 @@ export async function sendReminder(reminder) {
     });
     return;
   }
-
-  const channels = Array.isArray(reminder?.channels) ? reminder.channels : [];
-  const userId = String(reminder?.userId || "");
-  const task = String(reminder?.task || "");
-  const scheduledDate =
-    coerceDateValue(
-      reminder?.scheduledTime ||
-        reminder?.remindAt ||
-        reminder?.remind_at ||
-        reminder?.time ||
-        null,
-    ) || null;
-  const when = scheduledDate
-    ? formatLocalTime(scheduledDate, reminder?.timezone || undefined)
+  const taskScheduledDate =
+    coerceDateValue(reminder?.scheduledAt || reminder?.taskScheduledAt) || scheduledDate;
+  const when = taskScheduledDate
+    ? formatLocalTime(taskScheduledDate, reminder?.timezone || undefined)
     : "soon";
   const source = reminder?.source || "manual";
   const reminderType = normalizeReminderType(reminder?.type, task);
@@ -678,12 +713,16 @@ export async function sendReminder(reminder) {
     taskId: reminder?.taskId || null,
     title: task,
     type: reminderType || null,
-    scheduledTime: scheduledDate ? scheduledDate.toISOString() : null,
+    // Copy uses the event time; scheduler uses reminderAt.
+    scheduledTime: taskScheduledDate ? taskScheduledDate.toISOString() : null,
+    scheduledAt: taskScheduledDate ? taskScheduledDate.toISOString() : null,
+    reminderAt: scheduledDate ? scheduledDate.toISOString() : null,
     reminderTime: reminder?.reminderTime || null,
     timezone: reminder?.timezone || null,
     context,
     link: meetingLink || eventLink || null,
   };
+  const deepLink = buildReminderPlannerUrl(reminderPayload, reminder?.timezone || undefined);
 
   let deliveries = null;
   try {
@@ -720,8 +759,12 @@ export async function sendReminder(reminder) {
           reminderId: reminder?.id || reminder?._id || null,
           taskId: reminder?.taskId || null,
           link: meetingLink || eventLink || null,
+          url: deepLink,
+          plannerUrl: deepLink,
         },
       },
+      deepLink,
+      idempotencyKey: `reminder:${reminderId}`,
     });
   } catch (err) {
     console.error(
@@ -741,7 +784,7 @@ export async function sendReminder(reminder) {
       source,
       reminderType,
       channels: normalizedChannels,
-      scheduledDate,
+      scheduledDate: taskScheduledDate,
     });
   }
 }
@@ -770,7 +813,7 @@ function trackReminderDelivered(userId, { deliveries, source, reminderType, chan
 export function queueReminder(rem) {
   try {
     const id = String(rem?.id || rem?._id || "");
-    const whenRaw = rem?.scheduledTime || rem?.time;
+    const whenRaw = rem?.reminderAt || rem?.scheduledTime || rem?.time;
 
     const toDate = (input) => {
       if (!input) return null;
@@ -834,7 +877,7 @@ export function queueReminder(rem) {
         if (
           data?.sentAt ||
           (data?.status &&
-            ["sent", "sending"].includes(String(data.status).toLowerCase()))
+            ["sent", "sending", "expired"].includes(String(data.status).toLowerCase()))
         ) {
           console.log(
             `[ReminderService:scheduler] Reminder ${id} already sent; skipping dispatch`,
@@ -843,7 +886,7 @@ export function queueReminder(rem) {
         }
 
         const scheduled =
-          coerceDateValue(data?.scheduledTime || data?.time || whenRaw) || ts;
+          coerceDateValue(data?.reminderAt || data?.scheduledTime || data?.time || whenRaw) || ts;
         if (!scheduled) {
           console.warn(
             "[ReminderService:scheduler] Unable to resolve scheduled date when firing",
@@ -859,7 +902,7 @@ export function queueReminder(rem) {
           );
           return queueReminder({ id, ...data });
         }
-        await sendReminder({ id, ...data });
+        await sendReminder({ id, ...data }, { allowDue: true });
       } catch (e) {
         console.error("sendReminder error:", e?.message);
       }
@@ -867,10 +910,13 @@ export function queueReminder(rem) {
 
     if (delay <= 0) {
       console.log(
-        "[ReminderService:scheduler] Firing overdue reminder immediately",
-        { id, at: ts.toISOString() },
+        "[ReminderService:scheduler] Marking overdue reminder expired",
+        { id, at: ts.toISOString(), policy: EXPIRED_REMINDER_POLICY },
       );
-      return fire();
+      return db.collection("reminders").doc(id).set(
+        { status: "expired", expiredAt: new Date(), dispatchingAt: null },
+        { merge: true },
+      );
     }
     setTimeout(fire, safeDelay);
   } catch (e) {
@@ -923,7 +969,7 @@ export async function processReminderBatches(options = {}) {
     if (data?.sentAt) return;
     if (
       data?.status &&
-      ["sent", "sending"].includes(String(data.status).toLowerCase())
+      ["sent", "sending", "expired"].includes(String(data.status).toLowerCase())
     )
       return;
     pending.push({ id: doc.id, ...data });
@@ -933,8 +979,8 @@ export async function processReminderBatches(options = {}) {
 
   for (const reminder of pending) {
     try {
-      const scheduled = reminder?.scheduledTime
-        ? coerceDateValue(reminder.scheduledTime)
+      const scheduled = (reminder?.reminderAt || reminder?.scheduledTime)
+        ? coerceDateValue(reminder.reminderAt || reminder.scheduledTime)
         : null;
       console.log(
         `[Worker] Sending reminder batch for ${reminder?.userId || "unknown"}`,

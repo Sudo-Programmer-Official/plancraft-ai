@@ -287,6 +287,21 @@ function ensureArray(items) {
   return [items].filter(Boolean);
 }
 
+export async function claimNotificationIdempotency(key, firestore = db) {
+  const normalized = String(key || '').trim()
+  if (!normalized) return true
+  const safeId = normalized.replace(/[^a-zA-Z0-9_.:-]/g, '_').slice(0, 500)
+  const ref = firestore.collection('notification_dedupes').doc(safeId)
+  let claimed = false
+  await firestore.runTransaction(async (txn) => {
+    const snap = await txn.get(ref)
+    if (snap.exists) return
+    txn.create(ref, { key: normalized, createdAt: new Date() })
+    claimed = true
+  })
+  return claimed
+}
+
 async function loadUserContacts(userId) {
   try {
     const snap = await db.collection("users").doc(String(userId)).get();
@@ -421,29 +436,31 @@ function pickRecipientForChannel(channel, contacts = {}) {
   return null;
 }
 
-function describeItem(item) {
+function describeItem(item, timezone = 'UTC') {
   const title = item?.title || item?.text || item?.message || "Untitled task";
   const parts = [];
-  if (item?.date) {
-    const formatted = dayjs(item.date).isValid()
-      ? dayjs(item.date).format("MMM D")
-      : null;
+  const eventValue = item?.scheduledAt || item?.scheduledTime || item?.when;
+  const event = eventValue ? dayjs(eventValue).tz(timezone) : null;
+  if (event?.isValid?.()) {
+    parts.push(event.format('ddd, MMM D, YYYY'));
+    parts.push(`${event.format('h:mm A')} ${event.offsetName?.('short') || event.format('Z')}`);
+  } else if (item?.date) {
+    const formatted = dayjs(item.date).isValid() ? dayjs(item.date).format("MMM D, YYYY") : null;
     if (formatted) parts.push(formatted);
+    const timeToken = item?.reminderTime || item?.time;
+    if (timeToken) parts.push(timeToken);
   }
-  const timeToken =
-    item?.reminderTime || item?.time || item?.scheduledTime || item?.when;
-  if (timeToken) parts.push(timeToken);
   return parts.length ? `${title} (${parts.join(" · ")})` : title;
 }
 
-function buildGroupedMessage(title, items, options = {}) {
+export function buildGroupedMessage(title, items, options = {}) {
   const header = title || "PlanCraftAI Update";
   const list = ensureArray(items);
   if (!list.length) {
     const base = options.fallback || "Stay on track with PlanCraftAI ✨";
     return `${header}\n\n${base}`;
   }
-  const lines = list.map((item, idx) => `${idx + 1}. ${describeItem(item)}`);
+  const lines = list.map((item, idx) => `${idx + 1}. ${describeItem(item, options.timezone || 'UTC')}`);
   const closing = options.closing ?? "Stay on track with PlanCraftAI ✨";
   return `${header}\n\n${lines.join("\n")}\n\n${closing}`;
 }
@@ -1081,13 +1098,29 @@ async function sendViaChannel(
 
 export async function notifyTaskCreated(userId, tasksInput = [], options = {}) {
   const tasks = ensureArray(tasksInput);
+  if (!tasks.length) return [];
+  if (options.idempotencyKey) {
+    const claimed = await claimNotificationIdempotency(options.idempotencyKey);
+    if (!claimed) {
+      console.info('[Notify] Task creation notification already sent', { key: options.idempotencyKey });
+      return [];
+    }
+  }
+  const identity = await loadNotificationIdentity(userId);
+  const timezone = options.timezone || tasks.find((task) => task?.timezone)?.timezone || identity.timezone || 'UTC';
   const title = options.title || "🆕 New Tasks Created";
   const message =
     options.message ||
     buildGroupedMessage(title, tasks, {
       fallback: "A new task is ready for you.",
+      timezone,
     });
-  const subject = options.subject || "PlanCraftAI Update";
+  const firstTaskWhen = describeItem(tasks[0], timezone).match(/\((.+)\)$/)?.[1] || null;
+  const subject = options.subject || (
+    tasks.length === 1
+      ? `Task created: ${tasks[0]?.title || 'New task'}${firstTaskWhen ? ` — ${firstTaskWhen}` : ''}`
+      : `${tasks.length} tasks created in PlanCraftAI`
+  );
   const contacts = await loadUserContacts(userId);
 
   const channelResolution = await resolveUserChannels(
@@ -1115,7 +1148,7 @@ export async function notifyTaskCreated(userId, tasksInput = [], options = {}) {
     emailMessage: options.emailMessage || message,
     pwa: options.pwa || {
       title: tasks.length === 1 ? "Task created" : "Tasks created",
-      body: defaultPwaBody,
+      body: firstTaskWhen && tasks.length === 1 ? `${defaultPwaBody} (${firstTaskWhen})` : defaultPwaBody,
       data: {
         type: "task-created",
         taskIds: tasks.map((task) => task?.id).filter(Boolean),
@@ -1223,6 +1256,14 @@ export async function sendCalendarDigestNotification(
 
 export async function notifyReminderDue(userId, itemsInput = [], options = {}) {
   const reminders = ensureArray(itemsInput);
+  if (!reminders.length) return [];
+  if (options.idempotencyKey) {
+    const claimed = await claimNotificationIdempotency(options.idempotencyKey);
+    if (!claimed) {
+      console.info('[Notify] Reminder notification already sent', { key: options.idempotencyKey });
+      return [];
+    }
+  }
   const includeVoice = options.includeVoice !== false;
 
   const brandToneEnabled = options.brandTone !== false;
@@ -1246,7 +1287,7 @@ export async function notifyReminderDue(userId, itemsInput = [], options = {}) {
       brandCopy = buildReminderBrandCopy({
         name: identity.firstName || identity.displayName,
         reminders,
-        timezone: identity.timezone || reminders[0]?.timezone,
+        timezone: reminders[0]?.timezone || identity.timezone,
         ctaUrl: callerCta,
       });
     } catch (err) {
@@ -1260,6 +1301,7 @@ export async function notifyReminderDue(userId, itemsInput = [], options = {}) {
     options.message ||
     buildGroupedMessage(title, reminders, {
       fallback: "You have something coming up soon.",
+      timezone: options.timezone || reminders[0]?.timezone || 'UTC',
     });
 
   const voiceMessage =

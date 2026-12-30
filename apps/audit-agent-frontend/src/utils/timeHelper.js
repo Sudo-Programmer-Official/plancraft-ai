@@ -21,7 +21,7 @@ function buildLocalIso(ymd, hhmm) {
     const dStr = String(d).padStart(2, '0')
     const hhStr = String(hh || 0).padStart(2, '0')
     const mmStr = String(mm || 0).padStart(2, '0')
-    const local = dayjs.tz(`${yStr}-${mStr}-${dStr} ${hhStr}:${mmStr}`, tz, true)
+    const local = dayjs.tz(`${yStr}-${mStr}-${dStr} ${hhStr}:${mmStr}`, tz)
     return local.utc().toISOString()
   } catch (err) {
     console.warn('buildLocalIso failed:', err)
@@ -42,6 +42,8 @@ function normalizeScheduledIso(value) {
 
 function resolveReminderIso(source = {}) {
   if (!source || typeof source !== 'object') return null
+  const fromReminder = normalizeScheduledIso(source.reminderAt)
+  if (fromReminder) return fromReminder
   const fromScheduled = normalizeScheduledIso(source.scheduledTime)
   if (fromScheduled) return fromScheduled
   if (source.date && source.reminderTime) {
