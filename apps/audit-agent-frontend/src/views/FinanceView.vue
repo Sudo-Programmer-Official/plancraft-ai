@@ -1,774 +1,275 @@
 <template>
-  <main class="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-    <header class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-      <div>
-        <p class="text-xs uppercase tracking-[0.3em] text-emerald-200/80">Personal finance command center</p>
-        <h1 class="mt-1 text-4xl font-semibold tracking-tight text-white sm:text-5xl">Financial Fortress</h1>
-        <p class="mt-2 max-w-2xl text-sm text-slate-300">
-          Turn scattered money data into a calm, currency-safe view of your net worth, cash flow and next best move.
-        </p>
+  <main class="finance-page pc-theme">
+    <div class="finance-shell">
+      <div v-if="!activeWorkspaceId" class="finance-empty-state">
+        <WalletCards :size="28" />
+        <h1>Select a workspace</h1>
+        <p>Choose a workspace before viewing or adding financial records.</p>
       </div>
-      <div class="flex flex-col items-start gap-3 sm:flex-row sm:items-end">
-        <label class="text-sm text-slate-300">
-          Planning month
-          <input v-model="summaryMonth" type="month" class="mt-1 block rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white" @change="loadData" />
-        </label>
-        <span class="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-200">Manual-first · private by workspace</span>
-      </div>
-    </header>
 
-    <div v-if="!activeWorkspaceId" class="rounded-2xl border border-amber-400/30 bg-amber-950/30 p-5 text-sm text-amber-100">
-      Select a workspace before adding financial records.
+      <template v-else>
+        <header class="finance-header">
+          <div>
+            <p class="finance-eyebrow">{{ workspaceName }} · Private workspace</p>
+            <h1>My finances</h1>
+            <p class="finance-subtitle">Understand your money. Stay in control.</p>
+          </div>
+          <button type="button" class="finance-primary-button" @click="openTransaction()"><Plus :size="18" /> Transaction</button>
+        </header>
+
+        <section class="finance-toolbar" aria-label="Finance controls">
+          <div class="finance-range-group">
+            <button v-for="choice in rangeChoices" :key="choice.value" type="button" class="finance-filter-button" :class="{ 'is-active': periodMode === choice.value }" @click="changeRange(choice.value)">{{ choice.label }}</button>
+          </div>
+          <div class="finance-toolbar-controls">
+            <div v-if="periodMode === 'custom'" class="finance-custom-range"><input v-model="customStart" type="date" class="finance-control" @change="loadData" /><span>to</span><input v-model="customEnd" type="date" class="finance-control" @change="loadData" /></div>
+            <div v-else class="finance-month-control"><button type="button" class="finance-icon-button" aria-label="Previous month" @click="shiftSummaryMonth(-1)"><ChevronLeft :size="18" /></button><input v-model="summaryMonth" type="month" class="finance-control finance-month-input" @change="onMonthChange" /><button type="button" class="finance-icon-button" aria-label="Next month" @click="shiftSummaryMonth(1)"><ChevronRight :size="18" /></button></div>
+            <select v-model="activeCurrency" class="finance-control finance-currency-select" aria-label="Currency"><option v-for="currency in availableCurrencies" :key="currency" :value="currency">{{ currency }}</option><option v-if="!availableCurrencies.length" value="">Currency</option></select>
+          </div>
+        </section>
+
+        <nav class="finance-tabs" aria-label="Finance sections">
+          <button v-for="tab in tabs" :key="tab.value" type="button" class="finance-tab" :class="{ 'is-active': activeTab === tab.value }" @click="setActiveTab(tab.value)">{{ tab.label }}</button>
+        </nav>
+
+        <div v-if="loading" class="finance-loading"><span class="finance-spinner" /> Loading your finances…</div>
+
+        <template v-else>
+          <section v-if="activeTab === 'overview'" class="finance-content finance-overview">
+            <div v-if="!hasFinanceData" class="finance-empty-card"><div class="finance-empty-icon"><WalletCards :size="24" /></div><div><h2>Start with one account</h2><p>Add a checking, savings, cash, credit card or loan account to see your financial position here.</p></div><button type="button" class="finance-secondary-button" @click="openAccount()">Add account</button></div>
+
+            <div class="finance-metric-grid">
+              <article v-for="metric in metricCards" :key="metric.label" class="finance-metric-card" :class="`finance-metric-card--${metric.tone}`"><div class="finance-metric-topline"><span>{{ metric.label }}</span><component :is="metric.icon" :size="18" :stroke-width="1.8" /></div><strong>{{ metric.value }}</strong><small>{{ metric.caption }}</small></article>
+            </div>
+
+            <div class="finance-overview-grid">
+              <article class="finance-panel finance-chart-panel">
+                <div class="finance-panel-heading"><div><h2>Cash flow</h2><p>Income compared with expenses</p></div><span class="finance-panel-note">{{ chartLabel }}</span></div>
+                <div v-if="chartData.length" class="finance-chart" aria-label="Income and expenses chart"><div class="finance-chart-axis"><span>{{ formatCompactMinor(chartMaxMinor, activeCurrency) }}</span><span>{{ formatCompactMinor(Math.round(chartMaxMinor / 2), activeCurrency) }}</span><span>0</span></div><div class="finance-chart-body"><div v-for="line in 3" :key="line" class="finance-chart-line" :style="{ top: `${(line - 1) * 50}%` }" /><div v-for="bar in chartData" :key="bar.month" class="finance-chart-group"><div class="finance-chart-bars"><div class="finance-chart-bar finance-chart-bar--income" :style="{ height: `${bar.incomePercent}%` }" :title="`Income ${formatMinor(bar.incomeMinor, activeCurrency)}`" /><div class="finance-chart-bar finance-chart-bar--expense" :style="{ height: `${bar.expensePercent}%` }" :title="`Expenses ${formatMinor(bar.expenseMinor, activeCurrency)}`" /></div><span>{{ bar.label }}</span></div></div></div>
+                <div v-else class="finance-inline-empty">Add transactions to see your cash flow trend.</div>
+                <div class="finance-chart-legend"><span><i class="finance-dot finance-dot--income" /> Income</span><span><i class="finance-dot finance-dot--expense" /> Expenses</span></div>
+              </article>
+
+              <article class="finance-panel finance-spending-panel"><div class="finance-panel-heading"><div><h2>Where your money goes</h2><p>{{ formatMinor(spendingTotalMinor, activeCurrency) }} in expenses</p></div><BarChart3 :size="20" class="finance-panel-icon" /></div><div v-if="spendingBreakdown.length" class="finance-spending-list"><div v-for="item in spendingBreakdown" :key="item.category" class="finance-spending-row"><div class="finance-spending-label"><span class="finance-category-dot" :style="{ background: item.color }" />{{ item.category }}</div><div class="finance-spending-value"><span>{{ formatMinor(item.amountMinor, activeCurrency) }}</span><small>{{ item.percent }}%</small></div><div class="finance-progress-track"><span :style="{ width: `${item.percent}%`, background: item.color }" /></div></div></div><div v-else class="finance-inline-empty">No expense activity in this period yet.</div></article>
+            </div>
+
+            <div class="finance-two-column">
+              <article class="finance-panel"><div class="finance-panel-heading"><div><h2>Upcoming bills</h2><p>Projected obligations and next due dates</p></div><button type="button" class="finance-text-button" @click="setActiveTab('bills')">View all</button></div><div v-if="upcomingBills.length" class="finance-list"><div v-for="bill in upcomingBills.slice(0, 4)" :key="bill.id" class="finance-list-row"><div class="finance-list-icon finance-list-icon--purple"><CalendarDays :size="17" /></div><div class="finance-list-main"><strong>{{ bill.name }}</strong><span>{{ formatBillDate(bill.nextOccurrenceDate || bill.startDate) }} · {{ bill.frequency }}</span></div><strong class="finance-list-amount">{{ formatMinor(bill.amountMinor, bill.currency) }}</strong></div></div><div v-else class="finance-inline-empty">No upcoming bills. Add a recurring obligation when one is due.</div></article>
+              <article class="finance-panel"><div class="finance-panel-heading"><div><h2>Recent transactions</h2><p>Your latest recorded activity</p></div><button type="button" class="finance-text-button" @click="setActiveTab('transactions')">View all</button></div><div v-if="recentTransactions.length" class="finance-list"><div v-for="transaction in recentTransactions.slice(0, 4)" :key="transaction.id" class="finance-list-row"><div class="finance-list-icon finance-list-icon--neutral"><ArrowUpRight v-if="transaction.direction === 'outflow'" :size="17" /><ArrowDownLeft v-else :size="17" /></div><div class="finance-list-main"><strong>{{ transaction.description }}</strong><span>{{ transaction.category || 'Uncategorized' }} · {{ formatShortDate(transaction.date) }}</span></div><strong class="finance-list-amount" :class="transaction.direction === 'inflow' ? 'is-positive' : 'is-negative'">{{ signedAmount(transaction) }}</strong></div></div><div v-else class="finance-inline-empty">No transactions yet. Your next one can take less than 15 seconds.</div></article>
+            </div>
+
+            <article v-if="savingsGoals.length" class="finance-panel"><div class="finance-panel-heading"><div><h2>Savings goals</h2><p>Progress from the linked account baseline</p></div><button type="button" class="finance-text-button" @click="setActiveTab('savings')">Manage goals</button></div><div class="finance-goal-grid"><div v-for="goal in savingsGoals.slice(0, 3)" :key="goal.id" class="finance-goal-row"><div class="finance-goal-heading"><strong>{{ goal.goalTitle }}</strong><span>{{ goalPercent(goal) }}%</span></div><div class="finance-progress-track"><span :style="{ width: `${goalPercent(goal)}%` }" /></div><small>{{ formatMinor(goal.calculation?.currentBalanceMinor, goal.currency) }} of {{ formatMinor(goal.targetBalanceMinor, goal.currency) }} · {{ goal.accountName }}</small></div></div></article>
+          </section>
+
+          <section v-else-if="activeTab === 'transactions'" class="finance-content finance-workspace">
+            <div class="finance-workspace-header"><div><p class="finance-eyebrow">Activity ledger</p><h2>Transactions</h2><p>Search, review and manage money movement in this workspace.</p></div><div class="finance-workspace-actions"><button type="button" class="finance-secondary-button" @click="importOpen = true"><Upload :size="16" /> Import</button><button type="button" class="finance-primary-button" @click="openTransaction()"><Plus :size="17" /> Add transaction</button></div></div>
+            <div class="finance-filter-bar"><label class="finance-search"><Search :size="17" /><input v-model="transactionSearch" placeholder="Search merchant or description" /></label><select v-model="transactionFilterAccount" class="finance-control"><option value="">All accounts</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option></select><select v-model="transactionFilterCategory" class="finance-control"><option value="">All categories</option><option v-for="category in categoryOptions" :key="category" :value="category">{{ category }}</option></select><select v-model="transactionFilterType" class="finance-control"><option value="">All types</option><option value="income">Income</option><option value="expense">Expense</option><option value="transfer">Transfer</option></select><select v-model="transactionFilterState" class="finance-control"><option value="">All states</option><option value="actual">Actual</option><option value="pending">Pending</option><option value="projected">Projected</option></select></div>
+            <div v-if="categoryTotals.length" class="finance-category-summary"><span v-for="item in categoryTotals.slice(0, 5)" :key="item.category"><b>{{ item.category }}</b> {{ formatMinor(item.amountMinor, activeCurrency) }}</span></div>
+            <div class="finance-panel finance-table-panel"><div v-if="transactionGroups.length" class="finance-transaction-groups"><div v-for="group in transactionGroups" :key="group.date" class="finance-date-group"><div class="finance-date-heading"><span>{{ formatGroupDate(group.date) }}</span><span>{{ group.transactions.length }} transaction{{ group.transactions.length === 1 ? '' : 's' }}</span></div><div v-for="transaction in group.transactions" :key="transaction.id" class="finance-transaction-row"><div class="finance-list-icon finance-list-icon--neutral"><ArrowUpRight v-if="transaction.direction === 'outflow'" :size="17" /><ArrowDownLeft v-else :size="17" /></div><div class="finance-transaction-description"><strong>{{ transaction.description }}</strong><span>{{ transaction.category || 'Uncategorized' }} · {{ accountName(transaction.accountId) }} · <em>{{ transaction.flow === 'transfer' ? 'linked transfer' : transaction.state }}</em></span></div><strong class="finance-transaction-amount" :class="transaction.direction === 'inflow' ? 'is-positive' : 'is-negative'">{{ signedAmount(transaction) }}</strong><div v-if="transaction.flow !== 'transfer'" class="finance-row-actions"><button type="button" title="Edit transaction" @click="editTransaction(transaction)"><Pencil :size="15" /></button><button type="button" title="Remove transaction" @click="removeTransaction(transaction)"><Trash2 :size="15" /></button></div><span v-else class="finance-transfer-badge">Linked</span></div></div></div><div v-else class="finance-empty-table"><Search :size="22" /><p>No transactions match these filters.</p><button type="button" class="finance-text-button" @click="clearTransactionFilters">Clear filters</button></div></div>
+          </section>
+
+          <section v-else-if="activeTab === 'accounts'" class="finance-content finance-workspace">
+            <div class="finance-workspace-header"><div><p class="finance-eyebrow">Balances and ownership</p><h2>Accounts</h2><p>Assets and liabilities stay separate by currency.</p></div><div class="finance-workspace-actions"><button type="button" class="finance-secondary-button" :disabled="savingNetWorthSnapshot" @click="captureNetWorthSnapshot"><Check :size="16" /> {{ savingNetWorthSnapshot ? 'Capturing…' : 'Capture snapshot' }}</button><button type="button" class="finance-primary-button" @click="openAccount()"><Plus :size="17" /> Add account</button></div></div>
+            <div class="finance-account-group"><div class="finance-section-label"><span>Assets</span><small>{{ assetAccounts.length }} account{{ assetAccounts.length === 1 ? '' : 's' }}</small></div><div v-if="assetAccounts.length" class="finance-account-grid"><article v-for="account in assetAccounts" :key="account.id" class="finance-account-card"><div class="finance-account-card-top"><div class="finance-account-icon finance-account-icon--asset"><Landmark :size="18" /></div><button type="button" class="finance-more-button" title="Edit account" @click="openAccount(account)"><Pencil :size="15" /></button></div><h3>{{ account.name }}</h3><p>{{ accountTypeLabel(account.type) }} · {{ account.currency }}</p><strong>{{ formatMinor(account.balanceMinor, account.currency) }}</strong><small>Current balance</small></article></div><div v-else class="finance-inline-empty">No asset accounts yet.</div></div>
+            <div class="finance-account-group"><div class="finance-section-label"><span>Liabilities</span><small>{{ liabilityAccounts.length }} account{{ liabilityAccounts.length === 1 ? '' : 's' }}</small></div><div v-if="liabilityAccounts.length" class="finance-account-grid"><article v-for="account in liabilityAccounts" :key="account.id" class="finance-account-card"><div class="finance-account-card-top"><div class="finance-account-icon finance-account-icon--liability"><CreditCard :size="18" /></div><button type="button" class="finance-more-button" title="Edit account" @click="openAccount(account)"><Pencil :size="15" /></button></div><h3>{{ account.name }}</h3><p>{{ accountTypeLabel(account.type) }} · {{ account.currency }}</p><strong class="is-negative">{{ formatMinor(account.balanceMinor, account.currency) }}</strong><small>Current balance</small></article></div><div v-else class="finance-inline-empty">No liabilities yet.</div></div>
+            <div class="finance-two-column"><article class="finance-panel"><div class="finance-panel-heading"><div><h2>Net-worth snapshots</h2><p>Auditable checkpoints by currency</p></div></div><div v-if="netWorthView.currencies.length" class="finance-snapshot-list"><div v-for="currency in netWorthView.currencies" :key="currency.currency" class="finance-snapshot-row"><span>{{ currency.currency }} net worth</span><strong>{{ formatMinor(currency.netWorthMinor, currency.currency) }}</strong></div><div v-for="snapshot in netWorthView.snapshots.slice(0, 3)" :key="snapshot.id" class="finance-snapshot-row finance-snapshot-row--muted"><span>{{ snapshot.snapshotDate }}</span><span>{{ snapshotNetWorthLabel(snapshot) }}</span></div></div><div v-else class="finance-inline-empty">Add an account to start tracking net worth.</div></article><article class="finance-panel"><div class="finance-panel-heading"><div><h2>Liability payoff</h2><p>Estimate based on actual inflow payments</p></div><CircleHelp :size="19" class="finance-panel-icon" /></div><div v-if="netWorthView.liabilities.length" class="finance-payoff-list"><div v-for="liability in netWorthView.liabilities.slice(0, 3)" :key="liability.accountId" class="finance-payoff-row"><div><strong>{{ liability.accountName }}</strong><span>{{ liability.averageMonthlyPaymentMinor ? `About ${formatMinor(liability.averageMonthlyPaymentMinor, liability.currency)} / month` : 'Not enough payment history' }}</span></div><strong>{{ liability.estimatedPayoffMonths ? `${liability.estimatedPayoffMonths} mo` : '—' }}</strong></div></div><div v-else class="finance-inline-empty">No liability accounts yet. Payoff estimates exclude interest, fees and currency conversion.</div></article></div>
+          </section>
+
+          <section v-else-if="activeTab === 'bills'" class="finance-content finance-workspace"><div class="finance-workspace-header"><div><p class="finance-eyebrow">Recurring obligations</p><h2>Bills</h2><p>Keep projected obligations separate from confirmed transactions.</p></div><button type="button" class="finance-primary-button" @click="openObligation()"><Plus :size="17" /> Add bill</button></div><div class="finance-panel finance-table-panel"><div v-if="obligations.length" class="finance-bills-list"><div v-for="obligation in sortedObligations" :key="obligation.id" class="finance-bill-row"><div class="finance-list-icon finance-list-icon--purple"><Receipt :size="17" /></div><div class="finance-transaction-description"><strong>{{ obligation.name }}</strong><span>{{ obligation.frequency }} · {{ accountName(obligation.accountId) }} · {{ obligation.reminderTime ? `Reminder ${obligation.reminderTime}` : 'No reminder' }}</span></div><span class="finance-bill-date">{{ formatBillDate(obligation.nextOccurrenceDate || obligation.startDate) }}</span><strong>{{ formatMinor(obligation.amountMinor, obligation.currency) }}</strong></div></div><div v-else class="finance-empty-table"><CalendarDays :size="22" /><p>No recurring bills yet.</p><button type="button" class="finance-text-button" @click="openObligation()">Create your first bill</button></div></div></section>
+
+          <section v-else class="finance-content finance-workspace"><div class="finance-workspace-header"><div><p class="finance-eyebrow">Goals integration</p><h2>Savings</h2><p>Link a PlanCraftAI goal to an eligible asset account without double-counting balances.</p></div><button type="button" class="finance-primary-button" :disabled="!goalOptions.length || !assetAccounts.length" @click="openSavingsGoal()"><Plus :size="17" /> Link goal</button></div><div v-if="savingsGoals.length" class="finance-savings-grid"><article v-for="goal in savingsGoals" :key="goal.id" class="finance-savings-card"><div class="finance-savings-top"><div class="finance-account-icon finance-account-icon--savings"><PiggyBank :size="18" /></div><span>{{ goalPercent(goal) }}%</span></div><h3>{{ goal.goalTitle }}</h3><p>{{ goal.accountName }}<span v-if="goal.targetDate"> · target {{ formatShortDate(goal.targetDate) }}</span></p><div class="finance-progress-track"><span :style="{ width: `${goalPercent(goal)}%` }" /></div><div class="finance-savings-values"><strong>{{ formatMinor(goal.calculation?.currentBalanceMinor, goal.currency) }}</strong><span>of {{ formatMinor(goal.targetBalanceMinor, goal.currency) }}</span></div><small>{{ formatMinor(goal.calculation?.remainingMinor ?? goal.remainingMinor, goal.currency) }} remaining</small></article></div><div v-else class="finance-empty-card"><div class="finance-empty-icon"><PiggyBank :size="24" /></div><div><h2>No savings goals linked</h2><p>Link an existing Goal to an asset account to see baseline-based progress here.</p></div><button type="button" class="finance-secondary-button" :disabled="!goalOptions.length || !assetAccounts.length" @click="openSavingsGoal()">Link a goal</button></div></section>
+        </template>
+      </template>
     </div>
 
-    <template v-else>
-      <div v-if="loading" class="rounded-2xl border border-white/10 bg-slate-950/40 p-5 text-sm text-slate-300">
-        Loading your financial workspace…
-      </div>
+    <div v-if="transactionOpen" class="finance-modal-backdrop" @click.self="closeTransaction"><form class="finance-sheet finance-transaction-sheet" @submit.prevent="submitTransaction(false)"><div class="finance-sheet-header"><div><p class="finance-eyebrow">{{ editingTransactionId ? 'Edit transaction' : 'Quick entry' }}</p><h2>{{ editingTransactionId ? 'Update transaction' : 'Add transaction' }}</h2></div><button type="button" class="finance-close-button" aria-label="Close" @click="closeTransaction"><X :size="20" /></button></div><div class="finance-type-switch"><button v-for="type in transactionTypes" :key="type.value" type="button" :class="{ 'is-active': transactionType === type.value }" :disabled="Boolean(editingTransactionId) && type.value === 'transfer'" @click="setTransactionType(type.value)">{{ type.label }}</button></div><div v-if="transactionType === 'transfer'" class="finance-form-grid"><label class="finance-field"><span>From account</span><select v-model="transactionForm.sourceAccountId" class="finance-input" required><option disabled value="">Choose source</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label><label class="finance-field"><span>To account</span><select v-model="transactionForm.destinationAccountId" class="finance-input" required><option disabled value="">Choose destination</option><option v-for="account in compatibleDestinationAccounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label></div><label v-else class="finance-field"><span>Account</span><select v-model="transactionForm.accountId" class="finance-input" required><option disabled value="">Choose an account</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label><label class="finance-field finance-amount-field"><span>Amount</span><div class="finance-amount-input"><span>{{ selectedTransactionCurrency }}</span><input v-model="transactionForm.amount" required inputmode="decimal" placeholder="0.00" autofocus /></div></label><div class="finance-form-grid"><label class="finance-field"><span>Description or merchant</span><input v-model="transactionForm.description" class="finance-input" maxlength="160" required placeholder="e.g. Costco" /></label><label class="finance-field"><span>Date</span><input v-model="transactionForm.date" class="finance-input" type="date" required /></label><label v-if="transactionType !== 'transfer'" class="finance-field"><span>Category</span><input v-model="transactionForm.category" class="finance-input" maxlength="80" placeholder="e.g. Groceries" /></label></div><details class="finance-advanced"><summary>Advanced settings</summary><div class="finance-form-grid"><label class="finance-field"><span>State</span><select v-model="transactionForm.state" class="finance-input"><option value="actual">Actual</option><option value="pending">Pending</option><option value="projected">Projected</option></select></label><label class="finance-field"><span>Notes</span><input v-model="transactionForm.notes" class="finance-input" maxlength="1000" placeholder="Optional note" /></label></div></details><p v-if="transactionType === 'transfer'" class="finance-form-help"><Check :size="15" /> Transfers are written as two linked ledger entries and committed atomically. Cross-currency transfers require an exchange-rate workflow.</p><div class="finance-sheet-actions"><button type="button" class="finance-secondary-button" :disabled="savingTransaction" @click="submitTransaction(true)">Save &amp; add another</button><button type="submit" class="finance-primary-button" :disabled="savingTransaction || !accounts.length">{{ savingTransaction ? 'Saving…' : editingTransactionId ? 'Save changes' : 'Save transaction' }}</button></div></form></div>
 
-      <section v-if="!loading" class="finance-fortress-hero">
-        <div class="relative overflow-hidden rounded-[1.75rem] border border-emerald-300/20 bg-[radial-gradient(circle_at_top_right,_rgba(16,185,129,0.25),_transparent_42%),linear-gradient(135deg,_#102a2a_0%,_#0f172a_52%,_#111827_100%)] p-6 shadow-2xl shadow-emerald-950/20 sm:p-8">
-          <div class="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-emerald-200/10"></div>
-          <div class="pointer-events-none absolute -right-4 -top-8 h-40 w-40 rounded-full border border-emerald-200/10"></div>
-          <div class="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-            <div class="max-w-2xl">
-              <p class="text-xs uppercase tracking-[0.28em] text-emerald-200">Your money, with a mission</p>
-              <h2 class="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Build clarity before you build wealth.</h2>
-              <p class="mt-3 max-w-xl text-sm leading-6 text-slate-300">Every number stays tied to an account, a currency and a state: actual, pending or projected. No mystery math. No blended currencies.</p>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button type="button" class="finance-hero-button" @click="scrollToSection('finance-transaction-form')">Add transaction</button>
-              <button type="button" class="finance-hero-button finance-hero-button--muted" @click="scrollToSection('finance-account-form')">Add account</button>
-            </div>
-          </div>
+    <div v-if="accountOpen" class="finance-modal-backdrop" @click.self="closeAccount"><form class="finance-sheet" @submit.prevent="submitAccount"><div class="finance-sheet-header"><div><p class="finance-eyebrow">Accounts</p><h2>{{ editingAccountId ? 'Edit account' : 'Add account' }}</h2></div><button type="button" class="finance-close-button" @click="closeAccount"><X :size="20" /></button></div><div class="finance-form-grid"><label class="finance-field"><span>Name</span><input v-model="accountForm.name" class="finance-input" maxlength="160" required placeholder="Main checking" /></label><label class="finance-field"><span>Currency</span><input v-model="accountForm.currency" class="finance-input" maxlength="3" :disabled="Boolean(editingAccountId)" required placeholder="USD" /></label><label class="finance-field"><span>Type</span><select v-model="accountForm.type" class="finance-input"><option value="checking">Checking</option><option value="savings">Savings</option><option value="cash">Cash</option><option value="credit_card">Credit card</option><option value="loan">Loan</option><option value="investment">Investment</option><option value="other">Other</option></select></label><label class="finance-field"><span>Kind</span><select v-model="accountForm.kind" class="finance-input"><option value="asset">Asset</option><option value="liability">Liability</option></select></label><label v-if="!editingAccountId" class="finance-field"><span>Opening balance</span><input v-model="accountForm.openingBalance" class="finance-input" inputmode="decimal" placeholder="0.00" /></label></div><p class="finance-form-help"><CircleHelp :size="15" /> Opening balances establish a baseline and are not treated as income.</p><div class="finance-sheet-actions"><button type="button" class="finance-secondary-button" @click="closeAccount">Cancel</button><button type="submit" class="finance-primary-button" :disabled="savingAccount">{{ savingAccount ? 'Saving…' : editingAccountId ? 'Save account' : 'Add account' }}</button></div></form></div>
 
-          <div class="relative mt-7 grid grid-cols-1 gap-3 lg:grid-cols-[1.35fr,0.65fr]">
-            <article class="rounded-2xl border border-white/10 bg-slate-950/35 p-5 backdrop-blur-sm">
-              <div class="flex items-center justify-between gap-3"><p class="text-xs uppercase tracking-[0.2em] text-slate-400">Net worth</p><span class="text-xs text-emerald-200">As of {{ netWorthView.asOf || today }}</span></div>
-              <div v-if="netWorthView.currencies.length" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div v-for="currency in netWorthView.currencies" :key="currency.currency" class="rounded-xl border border-white/10 bg-white/[0.04] p-4">
-                  <div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">{{ currency.currency }}</span><span class="text-[10px] uppercase tracking-[0.14em] text-slate-500">separate ledger</span></div>
-                  <p class="mt-3 text-3xl font-semibold tracking-tight text-white">{{ formatMinor(currency.netWorthMinor, currency.currency) }}</p>
-                  <div class="mt-4 grid grid-cols-2 gap-3 text-xs"><div><p class="text-slate-500">Assets</p><p class="mt-1 text-emerald-200">{{ formatMinor(currency.assetsMinor, currency.currency) }}</p></div><div><p class="text-slate-500">Liabilities</p><p class="mt-1 text-rose-200">{{ formatMinor(currency.liabilitiesMinor, currency.currency) }}</p></div></div>
-                </div>
-              </div>
-              <div v-else class="mt-6 rounded-xl border border-dashed border-emerald-200/20 bg-emerald-400/5 p-4"><p class="text-sm font-semibold text-white">Your fortress starts with one account.</p><p class="mt-1 text-xs text-slate-400">Add a checking, savings, cash, credit card or loan account to establish your first baseline.</p><button type="button" class="finance-text-link mt-3" @click="scrollToSection('finance-account-form')">Add your first account →</button></div>
-            </article>
+    <div v-if="obligationOpen" class="finance-modal-backdrop" @click.self="closeObligation"><form class="finance-sheet finance-large-sheet" @submit.prevent="previewObligation"><div class="finance-sheet-header"><div><p class="finance-eyebrow">Bills</p><h2>Add recurring bill</h2></div><button type="button" class="finance-close-button" @click="closeObligation"><X :size="20" /></button></div><div class="finance-form-grid"><label class="finance-field"><span>Bill name</span><input v-model="obligationForm.name" class="finance-input" maxlength="160" required placeholder="Apartment rent" /></label><label class="finance-field"><span>Account</span><select v-model="obligationForm.accountId" class="finance-input" required><option disabled value="">Choose an account</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label><label class="finance-field"><span>Amount</span><input v-model="obligationForm.amount" class="finance-input" inputmode="decimal" required placeholder="1500.00" /></label><label class="finance-field"><span>First due date</span><input v-model="obligationForm.startDate" class="finance-input" type="date" required /></label><label class="finance-field"><span>Frequency</span><select v-model="obligationForm.frequency" class="finance-input"><option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="biweekly">Every two weeks</option></select></label><label class="finance-field"><span>Reminder time</span><input v-model="obligationForm.reminderTime" class="finance-input" type="time" /></label></div><details class="finance-advanced"><summary>Advanced settings</summary><div class="finance-form-grid"><label class="finance-field"><span>Direction</span><select v-model="obligationForm.direction" class="finance-input"><option value="outflow">Expense</option><option value="inflow">Income</option></select></label><label class="finance-field"><span>Category</span><input v-model="obligationForm.category" class="finance-input" placeholder="Housing" /></label></div></details><div v-if="obligationPreview" class="finance-preview-card"><div><strong>{{ obligationPreview.obligation.name }}</strong><span>{{ obligationPreview.obligation.frequency }} · {{ formatMinor(obligationPreview.obligation.amountMinor, obligationPreview.obligation.currency) }}</span></div><div class="finance-preview-occurrences"><span v-for="occurrence in obligationPreview.occurrences" :key="occurrence.date">{{ occurrence.date }}</span></div><button type="button" class="finance-primary-button" :disabled="savingObligation" @click="confirmObligation">{{ savingObligation ? 'Saving…' : 'Confirm bill' }}</button></div><div class="finance-sheet-actions"><button type="button" class="finance-secondary-button" @click="closeObligation">Cancel</button><button v-if="!obligationPreview" type="submit" class="finance-primary-button" :disabled="previewingObligation || !accounts.length">{{ previewingObligation ? 'Previewing…' : 'Preview schedule' }}</button></div></form></div>
 
-            <article class="rounded-2xl border border-white/10 bg-slate-950/35 p-5 backdrop-blur-sm">
-              <p class="text-xs uppercase tracking-[0.2em] text-slate-400">Monthly cash flow</p>
-              <template v-if="primarySummary">
-                <p class="mt-3 text-3xl font-semibold tracking-tight" :class="primarySummary.actual.netCashFlowMinor >= 0 ? 'text-emerald-200' : 'text-rose-200'">{{ formatMinor(primarySummary.actual.netCashFlowMinor, primarySummary.currency) }}</p>
-                <p class="mt-1 text-xs text-slate-400">Actual net · {{ primarySummary.currency }}</p>
-                <div class="mt-5 space-y-3 text-xs"><div class="flex items-center justify-between"><span class="text-slate-400">Income</span><span class="text-emerald-200">{{ formatMinor(primarySummary.actual.incomeMinor, primarySummary.currency) }}</span></div><div class="flex items-center justify-between"><span class="text-slate-400">Expenses</span><span class="text-rose-200">{{ formatMinor(primarySummary.actual.expenseMinor, primarySummary.currency) }}</span></div><div class="flex items-center justify-between border-t border-white/10 pt-3"><span class="text-slate-400">Pending + projected</span><span class="text-amber-200">{{ formatMinor((primarySummary.pending.netCashFlowMinor || 0) + (primarySummary.projected.netCashFlowMinor || 0), primarySummary.currency) }}</span></div></div>
-              </template>
-              <p v-else class="mt-4 text-sm leading-6 text-slate-400">Add transactions to see whether this month is strengthening or drawing down your position.</p>
-            </article>
-          </div>
-        </div>
+    <div v-if="savingsGoalOpen" class="finance-modal-backdrop" @click.self="closeSavingsGoal"><form class="finance-sheet" @submit.prevent="previewSavingsGoal"><div class="finance-sheet-header"><div><p class="finance-eyebrow">Savings</p><h2>Link a savings goal</h2></div><button type="button" class="finance-close-button" @click="closeSavingsGoal"><X :size="20" /></button></div><div class="finance-form-grid"><label class="finance-field"><span>Existing goal</span><select v-model="savingsGoalForm.goalId" class="finance-input" required><option disabled value="">Choose a goal</option><option v-for="goal in goalOptions" :key="goal.id" :value="goal.id">{{ goal.title }}</option></select></label><label class="finance-field"><span>Asset account</span><select v-model="savingsGoalForm.accountId" class="finance-input" required><option disabled value="">Choose an account</option><option v-for="account in assetAccounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label><label class="finance-field"><span>Target balance</span><input v-model="savingsGoalForm.targetBalance" class="finance-input" inputmode="decimal" required placeholder="10000.00" /></label><label class="finance-field"><span>Target date</span><input v-model="savingsGoalForm.targetDate" class="finance-input" type="date" /></label></div><p class="finance-form-help"><CircleHelp :size="15" /> Progress starts from the account balance at the time of linking.</p><div v-if="savingsGoalPreview" class="finance-preview-card"><div><strong>{{ savingsGoalPreview.link.goalTitle }}</strong><span>Baseline {{ formatMinor(savingsGoalPreview.progress.baselineBalanceMinor, savingsGoalPreview.link.currency) }} · current {{ formatMinor(savingsGoalPreview.progress.currentBalanceMinor, savingsGoalPreview.link.currency) }}</span></div><strong>{{ Math.round(savingsGoalPreview.progress.progress * 100) }}% complete</strong><button type="button" class="finance-primary-button" :disabled="savingSavingsGoal" @click="confirmSavingsGoal">{{ savingSavingsGoal ? 'Saving…' : 'Confirm link' }}</button></div><div class="finance-sheet-actions"><button type="button" class="finance-secondary-button" @click="closeSavingsGoal">Cancel</button><button v-if="!savingsGoalPreview" type="submit" class="finance-primary-button" :disabled="previewingSavingsGoal || !goalOptions.length || !assetAccounts.length">{{ previewingSavingsGoal ? 'Previewing…' : 'Preview link' }}</button></div></form></div>
 
-        <div class="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <article class="finance-signal-card"><span class="finance-signal-icon">◈</span><p class="mt-3 text-2xl font-semibold text-white">{{ accounts.length }}</p><p class="mt-1 text-xs text-slate-400">Accounts tracked</p></article>
-          <article class="finance-signal-card"><span class="finance-signal-icon">↗</span><p class="mt-3 text-2xl font-semibold text-white">{{ transactions.length }}</p><p class="mt-1 text-xs text-slate-400">Transactions captured</p></article>
-          <article class="finance-signal-card"><span class="finance-signal-icon">◎</span><p class="mt-3 text-2xl font-semibold text-white">{{ savingsGoals.length }}</p><p class="mt-1 text-xs text-slate-400">Savings goals linked</p></article>
-          <article class="finance-signal-card"><span class="finance-signal-icon">⌁</span><p class="mt-3 text-2xl font-semibold text-white">{{ obligations.length }}</p><p class="mt-1 text-xs text-slate-400">Recurring obligations</p></article>
-        </div>
-      </section>
-
-      <section v-if="!loading" class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-        <article v-for="summary in summaries" :key="summary.currency" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-          <p class="text-xs uppercase tracking-[0.2em] text-indigo-200">{{ summary.currency }}</p>
-          <p class="mt-2 text-2xl font-semibold text-white">{{ formatMinor(summary.netWorthMinor, summary.currency) }}</p>
-          <p class="mt-1 text-xs text-slate-400">Actual net worth from {{ summary.currency }} records</p>
-          <div class="mt-4 grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <p class="text-slate-400">Income</p>
-              <p class="text-emerald-300">{{ formatMinor(summary.actual.incomeMinor, summary.currency) }}</p>
-            </div>
-            <div>
-              <p class="text-slate-400">Expenses</p>
-              <p class="text-rose-300">{{ formatMinor(summary.actual.expenseMinor, summary.currency) }}</p>
-            </div>
-          </div>
-          <p v-if="summary.pending.incomeMinor || summary.pending.expenseMinor" class="mt-3 text-xs text-amber-200">
-            Pending: {{ formatMinor(summary.pending.netCashFlowMinor, summary.currency) }} net
-          </p>
-          <p v-if="summary.projected.incomeMinor || summary.projected.expenseMinor" class="mt-1 text-xs text-sky-200">
-            Projected: {{ formatMinor(summary.projected.netCashFlowMinor, summary.currency) }} net
-          </p>
-        </article>
-        <article v-if="!summaries.length" class="rounded-2xl border border-dashed border-white/15 bg-slate-950/30 p-5 text-sm text-slate-300 md:col-span-2 xl:col-span-3">
-          Add an account and a transaction to see cash flow here. Each currency will remain separate until you explicitly add exchange rates.
-        </article>
-      </section>
-
-      <section v-if="accounts.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <article v-for="account in accounts" :key="account.id" class="rounded-2xl border border-white/10 bg-slate-950/40 p-4">
-          <div class="flex items-start justify-between gap-3">
-            <div>
-              <h2 class="font-semibold text-white">{{ account.name }}</h2>
-              <p class="mt-1 text-xs capitalize text-slate-400">{{ account.kind }} · {{ account.type.replace('_', ' ') }}</p>
-            </div>
-            <span class="rounded-full bg-white/10 px-2 py-1 text-[10px] uppercase tracking-[0.16em] text-slate-300">{{ account.currency }}</span>
-          </div>
-          <p class="mt-4 text-xl font-semibold" :class="account.kind === 'liability' ? 'text-rose-200' : 'text-white'">
-            {{ formatMinor(account.balanceMinor, account.currency) }}
-          </p>
-          <p class="mt-1 text-xs text-slate-500">Actual balance</p>
-        </article>
-      </section>
-
-      <section class="grid grid-cols-1 gap-6 xl:grid-cols-[1fr,1fr]">
-        <article class="rounded-2xl border border-cyan-400/20 bg-cyan-950/20 p-5">
-          <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-            <div><h2 class="text-lg font-semibold text-white">Net-worth snapshots</h2><p class="mt-1 text-xs text-slate-400">Currencies stay separate. Capture an auditable balance snapshot whenever you want a checkpoint.</p></div>
-            <button type="button" class="finance-primary-button !mt-0" :disabled="savingNetWorthSnapshot" @click="captureNetWorthSnapshot">{{ savingNetWorthSnapshot ? 'Capturing…' : 'Capture snapshot' }}</button>
-          </div>
-          <div v-if="netWorthView.currencies.length" class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div v-for="currency in netWorthView.currencies" :key="currency.currency" class="rounded-xl bg-slate-950/50 p-4">
-              <p class="text-xs uppercase tracking-[0.18em] text-cyan-200">{{ currency.currency }} · as of {{ netWorthView.asOf }}</p>
-              <p class="mt-2 text-2xl font-semibold text-white">{{ formatMinor(currency.netWorthMinor, currency.currency) }}</p>
-              <p class="mt-2 text-xs text-slate-400">Assets {{ formatMinor(currency.assetsMinor, currency.currency) }} · Liabilities {{ formatMinor(currency.liabilitiesMinor, currency.currency) }}</p>
-            </div>
-          </div>
-          <div v-if="netWorthView.snapshots.length" class="mt-4 border-t border-white/10 pt-3">
-            <p class="text-xs uppercase tracking-[0.16em] text-slate-500">Recent checkpoints</p>
-            <div class="mt-2 space-y-2 text-xs text-slate-300"><div v-for="snapshot in netWorthView.snapshots.slice(0, 4)" :key="snapshot.id" class="flex items-center justify-between rounded-lg bg-slate-950/40 px-3 py-2"><span>{{ snapshot.snapshotDate }}</span><span>{{ snapshotNetWorthLabel(snapshot) }}</span></div></div>
-          </div>
-          <p v-if="!netWorthView.currencies.length" class="mt-5 text-sm text-slate-400">Add an account to calculate a currency-separated net-worth view.</p>
-        </article>
-
-        <article class="rounded-2xl border border-rose-400/20 bg-rose-950/20 p-5">
-          <div><h2 class="text-lg font-semibold text-white">Liability payoff view</h2><p class="mt-1 text-xs text-slate-400">Estimates use actual inflow payments over active trailing months. Interest, fees and currency conversion are excluded.</p></div>
-          <div v-if="netWorthView.liabilities.length" class="mt-4 space-y-3">
-            <div v-for="liability in netWorthView.liabilities" :key="liability.accountId" class="rounded-xl bg-slate-950/50 p-4">
-              <div class="flex items-start justify-between gap-3"><div><h3 class="font-semibold text-white">{{ liability.accountName }}</h3><p class="mt-1 text-xs capitalize text-slate-500">{{ liability.accountType.replace('_', ' ') }} · {{ liability.currency }}</p></div><span class="text-lg font-semibold text-rose-200">{{ formatMinor(liability.currentBalanceMinor, liability.currency) }}</span></div>
-              <p class="mt-3 text-xs text-slate-300">Average payment: {{ liability.averageMonthlyPaymentMinor ? formatMinor(liability.averageMonthlyPaymentMinor, liability.currency) : 'Not enough payment history' }}<span v-if="liability.paymentCount"> · {{ liability.paymentCount }} payment{{ liability.paymentCount === 1 ? '' : 's' }}</span></p>
-              <p class="mt-1 text-xs text-amber-200">{{ liability.estimatedPayoffMonths ? `Estimated payoff in ${liability.estimatedPayoffMonths} month${liability.estimatedPayoffMonths === 1 ? '' : 's'} · ${liability.estimatedPayoffDate}` : 'Add actual payments to estimate payoff timing.' }}</p>
-            </div>
-          </div>
-          <p v-else class="mt-5 text-sm text-slate-400">No liability accounts yet. Add a credit card or loan to see an explainable payoff estimate.</p>
-        </article>
-      </section>
-
-      <section class="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr,1.1fr]">
-        <form id="finance-account-form" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5" @submit.prevent="submitAccount">
-          <div class="mb-4">
-            <h2 class="text-lg font-semibold text-white">Add account</h2>
-            <p class="mt-1 text-xs text-slate-400">Opening balances use minor units internally and are never converted automatically.</p>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="text-sm text-slate-300 sm:col-span-2">Name
-              <input v-model="accountForm.name" required maxlength="160" placeholder="Main checking" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Kind
-              <select v-model="accountForm.kind" class="finance-input"><option value="asset">Asset</option><option value="liability">Liability</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Type
-              <select v-model="accountForm.type" class="finance-input"><option value="checking">Checking</option><option value="savings">Savings</option><option value="cash">Cash</option><option value="credit_card">Credit card</option><option value="loan">Loan</option><option value="investment">Investment</option><option value="other">Other</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Currency
-              <input v-model="accountForm.currency" required maxlength="3" placeholder="USD" class="finance-input uppercase" />
-            </label>
-            <label class="text-sm text-slate-300">Opening balance
-              <input v-model="accountForm.openingBalance" inputmode="decimal" placeholder="0.00" class="finance-input" />
-            </label>
-          </div>
-          <button type="submit" class="finance-primary-button" :disabled="savingAccount">{{ savingAccount ? 'Adding…' : 'Add account' }}</button>
-        </form>
-
-        <form id="finance-transaction-form" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5" @submit.prevent="submitTransaction">
-          <div class="mb-4">
-            <h2 class="text-lg font-semibold text-white">Add transaction</h2>
-            <p class="mt-1 text-xs text-slate-400">Use pending or projected for values that are not actual yet.</p>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="text-sm text-slate-300 sm:col-span-2">Account
-              <select v-model="transactionForm.accountId" required class="finance-input"><option disabled value="">Choose an account</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select>
-            </label>
-            <label class="text-sm text-slate-300 sm:col-span-2">Description
-              <input v-model="transactionForm.description" required maxlength="160" placeholder="Monthly salary" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Amount
-              <input v-model="transactionForm.amount" required inputmode="decimal" placeholder="0.00" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Date
-              <input v-model="transactionForm.date" required type="date" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Direction
-              <select v-model="transactionForm.direction" class="finance-input"><option value="inflow">Inflow</option><option value="outflow">Outflow</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Flow type
-              <select v-model="transactionForm.flow" class="finance-input"><option value="income">Income</option><option value="expense">Expense</option><option value="transfer">Transfer</option></select>
-            </label>
-            <label class="text-sm text-slate-300">State
-              <select v-model="transactionForm.state" class="finance-input"><option value="actual">Actual</option><option value="pending">Pending</option><option value="projected">Projected</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Category
-              <input v-model="transactionForm.category" maxlength="80" placeholder="Housing" class="finance-input" />
-            </label>
-          </div>
-          <button type="submit" class="finance-primary-button" :disabled="savingTransaction || !accounts.length">{{ savingTransaction ? 'Adding…' : 'Add transaction' }}</button>
-        </form>
-      </section>
-
-      <section class="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr,1.1fr]">
-        <form id="finance-obligations-form" class="rounded-2xl border border-indigo-400/20 bg-indigo-950/20 p-5" @submit.prevent="previewObligation">
-          <div class="mb-4">
-            <h2 class="text-lg font-semibold text-white">Recurring obligation</h2>
-            <p class="mt-1 text-xs text-slate-400">Preview first. Confirming creates one projected transaction and one linked recurring task/reminder.</p>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="text-sm text-slate-300 sm:col-span-2">Account
-              <select v-model="obligationForm.accountId" required class="finance-input"><option disabled value="">Choose an account</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select>
-            </label>
-            <label class="text-sm text-slate-300 sm:col-span-2">Name
-              <input v-model="obligationForm.name" required maxlength="160" placeholder="Rent" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Amount
-              <input v-model="obligationForm.amount" required inputmode="decimal" placeholder="0.00" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">First due date
-              <input v-model="obligationForm.startDate" required type="date" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Frequency
-              <select v-model="obligationForm.frequency" class="finance-input"><option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="biweekly">Every two weeks</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Reminder time
-              <input v-model="obligationForm.reminderTime" type="time" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Direction
-              <select v-model="obligationForm.direction" class="finance-input"><option value="outflow">Outflow</option><option value="inflow">Inflow</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Flow type
-              <select v-model="obligationForm.flow" class="finance-input"><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>
-            </label>
-          </div>
-          <button type="submit" class="finance-primary-button" :disabled="previewingObligation || !accounts.length">{{ previewingObligation ? 'Previewing…' : 'Preview schedule' }}</button>
-        </form>
-
-        <div class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-          <div class="flex items-start justify-between gap-3">
-            <div><h2 class="text-lg font-semibold text-white">Schedule preview</h2><p class="mt-1 text-xs text-slate-400">Nothing is saved until you confirm.</p></div>
-            <button v-if="obligationPreview" type="button" class="text-xs text-slate-400 hover:text-white" @click="obligationPreview = null">Clear</button>
-          </div>
-          <div v-if="obligationPreview" class="mt-4 space-y-3">
-            <p class="text-sm text-slate-200">{{ obligationPreview.obligation.name }} · {{ obligationPreview.obligation.frequency }} · {{ formatMinor(obligationPreview.obligation.amountMinor, obligationPreview.obligation.currency) }}</p>
-            <ul class="space-y-2 text-xs text-slate-300"><li v-for="occurrence in obligationPreview.occurrences" :key="occurrence.date" class="flex items-center justify-between rounded-lg bg-slate-950/50 px-3 py-2"><span>{{ occurrence.date }}</span><span>{{ formatMinor(occurrence.transaction.amountMinor, occurrence.transaction.currency || obligationPreview.obligation.currency) }}</span></li></ul>
-            <button type="button" class="finance-primary-button" :disabled="savingObligation" @click="confirmObligation">{{ savingObligation ? 'Saving…' : 'Confirm obligation' }}</button>
-          </div>
-          <p v-else class="mt-5 text-sm text-slate-400">Enter an obligation to see its first six occurrences.</p>
-        </div>
-      </section>
-
-      <section id="finance-import" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div><h2 class="text-lg font-semibold text-white">Active obligations</h2><p class="text-xs text-slate-400">Each obligation keeps its source link to the first transaction and recurring task.</p></div>
-          <span class="text-xs text-slate-400">{{ obligations.length }} active</span>
-        </div>
-        <div v-if="!obligations.length" class="mt-5 text-sm text-slate-400">No recurring obligations yet.</div>
-        <div v-else class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <article v-for="obligation in obligations" :key="obligation.id" class="rounded-xl border border-white/10 bg-slate-950/40 p-4">
-            <div class="flex items-start justify-between gap-3"><h3 class="font-semibold text-white">{{ obligation.name }}</h3><span class="text-[10px] uppercase tracking-[0.14em] text-indigo-200">{{ obligation.frequency }}</span></div>
-            <p class="mt-2 text-sm text-slate-300">{{ formatMinor(obligation.amountMinor, obligation.currency) }} · {{ accountName(obligation.accountId) }}</p>
-            <p class="mt-1 text-xs text-slate-500">Next: {{ obligation.nextOccurrenceDate || obligation.startDate }}<span v-if="obligation.reminderTime"> · reminder {{ obligation.reminderTime }}</span></p>
-          </article>
-        </div>
-      </section>
-
-      <section class="grid grid-cols-1 gap-6 xl:grid-cols-[0.9fr,1.1fr]">
-        <form class="rounded-2xl border border-emerald-400/20 bg-emerald-950/20 p-5" @submit.prevent="previewSavingsGoal">
-          <div class="mb-4">
-            <h2 class="text-lg font-semibold text-white">Link a savings goal</h2>
-            <p class="mt-1 text-xs text-slate-400">Connect an existing Goal to an asset account. Progress is calculated from the account balance after the link baseline.</p>
-          </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="text-sm text-slate-300 sm:col-span-2">Existing goal
-              <select v-model="savingsGoalForm.goalId" required class="finance-input"><option disabled value="">Choose a goal</option><option v-for="goal in goalOptions" :key="goal.id" :value="goal.id">{{ goal.title }}</option></select>
-            </label>
-            <label class="text-sm text-slate-300 sm:col-span-2">Savings account
-              <select v-model="savingsGoalForm.accountId" required class="finance-input"><option disabled value="">Choose an asset account</option><option v-for="account in accounts.filter((item) => item.kind === 'asset')" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select>
-            </label>
-            <label class="text-sm text-slate-300">Target balance
-              <input v-model="savingsGoalForm.targetBalance" required inputmode="decimal" placeholder="10000.00" class="finance-input" />
-            </label>
-            <label class="text-sm text-slate-300">Target date
-              <input v-model="savingsGoalForm.targetDate" type="date" class="finance-input" />
-            </label>
-          </div>
-          <button type="submit" class="finance-primary-button" :disabled="previewingSavingsGoal || !goalOptions.length || !accounts.length">{{ previewingSavingsGoal ? 'Previewing…' : 'Preview goal link' }}</button>
-          <p v-if="!goalOptions.length" class="mt-3 text-xs text-amber-200">Create an active Goal first, then return here to link its savings target.</p>
-        </form>
-
-        <div class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-          <div class="flex items-start justify-between gap-3">
-            <div><h2 class="text-lg font-semibold text-white">Savings progress preview</h2><p class="mt-1 text-xs text-slate-400">The calculation is explicit and does not alter the Goal until you confirm.</p></div>
-            <button v-if="savingsGoalPreview" type="button" class="text-xs text-slate-400 hover:text-white" @click="savingsGoalPreview = null">Clear</button>
-          </div>
-          <div v-if="savingsGoalPreview" class="mt-4 space-y-3">
-            <p class="text-sm text-slate-200">{{ savingsGoalPreview.link.goalTitle }} · {{ savingsGoalPreview.link.currency }}</p>
-            <div class="grid grid-cols-3 gap-2 text-xs"><div class="rounded-lg bg-slate-950/50 p-2"><span class="block text-slate-500">Baseline</span><strong class="text-slate-200">{{ formatMinor(savingsGoalPreview.progress.baselineBalanceMinor, savingsGoalPreview.link.currency) }}</strong></div><div class="rounded-lg bg-slate-950/50 p-2"><span class="block text-slate-500">Current</span><strong class="text-slate-200">{{ formatMinor(savingsGoalPreview.progress.currentBalanceMinor, savingsGoalPreview.link.currency) }}</strong></div><div class="rounded-lg bg-slate-950/50 p-2"><span class="block text-slate-500">Target</span><strong class="text-slate-200">{{ formatMinor(savingsGoalPreview.progress.targetBalanceMinor, savingsGoalPreview.link.currency) }}</strong></div></div>
-            <p class="text-sm text-emerald-200">Initial progress: {{ Math.round(savingsGoalPreview.progress.progress * 100) }}% · {{ formatMinor(savingsGoalPreview.progress.remainingMinor, savingsGoalPreview.link.currency) }} remaining</p>
-            <button type="button" class="finance-primary-button" :disabled="savingSavingsGoal" @click="confirmSavingsGoal">{{ savingSavingsGoal ? 'Saving…' : 'Confirm goal link' }}</button>
-          </div>
-          <p v-else class="mt-5 text-sm text-slate-400">Choose a Goal and account to see the baseline and target calculation.</p>
-        </div>
-      </section>
-
-      <section id="finance-savings-goals" class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><h2 class="text-lg font-semibold text-white">Linked savings goals</h2><p class="text-xs text-slate-400">Progress is based on actual balance changes from the link baseline.</p></div><span class="text-xs text-slate-400">{{ savingsGoals.length }} linked</span></div>
-        <div v-if="!savingsGoals.length" class="mt-5 text-sm text-slate-400">No savings goals linked yet.</div>
-        <div v-else class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <article v-for="link in savingsGoals" :key="link.id" class="rounded-xl border border-white/10 bg-slate-950/40 p-4">
-            <div class="flex items-start justify-between gap-3"><h3 class="font-semibold text-white">{{ link.goalTitle }}</h3><span class="text-sm font-semibold text-emerald-300">{{ Math.round((link.progress || 0) * 100) }}%</span></div>
-            <div class="mt-3 h-2 overflow-hidden rounded-full bg-slate-800"><div class="h-full rounded-full bg-emerald-400" :style="{ width: `${Math.round((link.progress || 0) * 100)}%` }"></div></div>
-            <p class="mt-2 text-sm text-slate-300">{{ formatMinor(link.calculation?.currentBalanceMinor, link.currency) }} of {{ formatMinor(link.targetBalanceMinor, link.currency) }}</p>
-            <p class="mt-1 text-xs text-slate-500">{{ link.accountName }}<span v-if="link.targetDate"> · target {{ link.targetDate }}</span></p>
-          </article>
-        </div>
-      </section>
-
-      <section class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div><h2 class="text-lg font-semibold text-white">Import preview</h2><p class="text-xs text-slate-400">CSV/JSON is validated before writing. A retry-safe idempotency key is assigned after each preview.</p></div>
-          <div class="flex gap-2"><select v-model="importFormat" class="finance-input !mt-0 w-auto"><option value="csv">CSV</option><option value="json">JSON</option></select><button type="button" class="finance-secondary-button" :disabled="previewingImport || committingImport || !importContent.trim()" @click="runImportPreview">{{ previewingImport ? 'Checking…' : 'Preview import' }}</button></div>
-        </div>
-        <textarea v-model="importContent" rows="5" class="finance-input mt-4 font-mono text-xs" placeholder="Paste CSV rows or a JSON array of transaction objects" />
-        <div v-if="importPreview" class="mt-4 space-y-2 text-sm"><p class="text-slate-200">{{ importPreview.validCount }} valid · {{ importPreview.invalidCount }} invalid · preview only</p><ul class="max-h-48 space-y-1 overflow-y-auto text-xs"><li v-for="row in importPreview.rows" :key="row.rowNumber" class="rounded-lg px-3 py-2" :class="row.status === 'valid' ? 'bg-emerald-950/30 text-emerald-200' : 'bg-rose-950/30 text-rose-200'"><span>Row {{ row.rowNumber }}: {{ row.status }}</span><span v-if="row.errors.length"> · {{ row.errors.join(', ') }}</span></li></ul><div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3"><span class="text-xs text-slate-500">{{ importCommitResult ? `Committed ${importCommitResult.importedCount} transaction${importCommitResult.importedCount === 1 ? '' : 's'}.` : 'No rows have been written yet.' }}</span><button v-if="!importPreview.invalidCount" type="button" class="finance-primary-button !mt-0" :disabled="committingImport" @click="commitImport">{{ committingImport ? 'Committing…' : importCommitResult ? 'Retry safely' : 'Commit import' }}</button></div></div>
-      </section>
-
-      <section class="rounded-2xl border border-white/10 bg-slate-900/60 p-5">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div><h2 class="text-lg font-semibold text-white">Recent transactions</h2><p class="text-xs text-slate-400">Stored with an explicit currency inherited from the account.</p></div>
-          <span class="text-xs text-slate-400">{{ transactions.length }} shown</span>
-        </div>
-        <div v-if="!transactions.length" class="mt-5 text-sm text-slate-400">No transactions yet.</div>
-        <div v-else class="mt-4 overflow-x-auto">
-          <table class="min-w-full text-left text-sm">
-            <thead class="text-xs uppercase tracking-[0.15em] text-slate-500"><tr><th class="pb-3 pr-4">Date</th><th class="pb-3 pr-4">Description</th><th class="pb-3 pr-4">Account</th><th class="pb-3 pr-4">State</th><th class="pb-3 text-right">Amount</th><th class="pb-3"></th></tr></thead>
-            <tbody class="divide-y divide-white/5">
-              <tr v-for="transaction in transactions" :key="transaction.id" class="text-slate-200">
-                <td class="py-3 pr-4 whitespace-nowrap">{{ transaction.date }}</td>
-                <td class="py-3 pr-4"><div>{{ transaction.description }}</div><div class="text-xs text-slate-500">{{ transaction.category || 'Uncategorized' }}</div></td>
-                <td class="py-3 pr-4 whitespace-nowrap">{{ accountName(transaction.accountId) }}</td>
-                <td class="py-3 pr-4 capitalize">{{ transaction.state }}</td>
-                <td class="py-3 text-right whitespace-nowrap" :class="transaction.direction === 'inflow' ? 'text-emerald-300' : 'text-rose-300'">{{ transaction.direction === 'inflow' ? '+' : '-' }}{{ formatMinor(transaction.amountMinor, transaction.currency) }}</td>
-                <td class="py-3 pl-4 text-right"><button type="button" class="text-xs text-slate-500 hover:text-rose-300" @click="removeTransaction(transaction)">Remove</button></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </template>
+    <div v-if="importOpen" class="finance-modal-backdrop" @click.self="closeImport"><form class="finance-sheet finance-large-sheet" @submit.prevent="runImportPreview"><div class="finance-sheet-header"><div><p class="finance-eyebrow">Transactions</p><h2>Import transactions</h2><p>Preview is required before anything is written.</p></div><button type="button" class="finance-close-button" @click="closeImport"><X :size="20" /></button></div><div class="finance-import-controls"><select v-model="importFormat" class="finance-control"><option value="csv">CSV</option><option value="json">JSON</option></select><span>Validation and idempotency protection are preserved.</span></div><textarea v-model="importContent" class="finance-input finance-import-textarea" rows="8" placeholder="Paste CSV rows or a JSON array of transaction objects" /><div v-if="importPreview" class="finance-import-preview"><p><strong>{{ importPreview.validCount }}</strong> valid · <strong>{{ importPreview.invalidCount }}</strong> invalid · preview only</p><div class="finance-import-rows"><div v-for="row in importPreview.rows" :key="row.rowNumber" :class="row.status === 'valid' ? 'is-valid' : 'is-invalid'">Row {{ row.rowNumber }} · {{ row.status }}<span v-if="row.errors?.length"> · {{ row.errors.join(', ') }}</span></div></div></div><div class="finance-sheet-actions"><button type="button" class="finance-secondary-button" @click="closeImport">Cancel</button><button v-if="importPreview && !importPreview.invalidCount" type="button" class="finance-primary-button" :disabled="committingImport" @click="commitImport">{{ committingImport ? 'Importing…' : importCommitResult ? 'Retry safely' : 'Commit import' }}</button><button v-else type="submit" class="finance-primary-button" :disabled="previewingImport || !importContent.trim()">{{ previewingImport ? 'Checking…' : 'Preview import' }}</button></div></form></div>
   </main>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDownLeft, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, CircleHelp, CreditCard, Landmark, Pencil, PiggyBank, Plus, Receipt, Search, Trash2, Upload, WalletCards, X } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { listGoals } from '@/services/goalService'
-import {
-  createFinanceAccount,
-  createFinanceTransaction,
-  deleteFinanceTransaction,
-  fetchFinanceAccounts,
-  fetchFinanceNetWorth,
-  fetchFinanceObligations,
-  fetchFinanceSummary,
-  fetchFinanceTransactions,
-  fetchFinanceSavingsGoals,
-  createFinanceObligation,
-  createFinanceNetWorthSnapshot,
-  createFinanceSavingsGoal,
-  commitFinanceImport,
-  previewFinanceImport,
-  previewFinanceObligation,
-  previewFinanceSavingsGoal,
-} from '@/services/financeService'
+import { commitFinanceImport, createFinanceAccount, createFinanceNetWorthSnapshot, createFinanceObligation, createFinanceSavingsGoal, createFinanceTransaction, createFinanceTransfer, deleteFinanceTransaction, fetchFinanceAccounts, fetchFinanceNetWorth, fetchFinanceObligations, fetchFinanceSavingsGoals, fetchFinanceSummary, fetchFinanceTransactions, previewFinanceImport, previewFinanceObligation, previewFinanceSavingsGoal, updateFinanceAccount, updateFinanceTransaction } from '@/services/financeService'
 
 const authStore = useAuthStore()
 const workspaceStore = useWorkspaceStore()
 const route = useRoute()
+const router = useRouter()
+const today = localYmd()
 const activeWorkspaceId = computed(() => workspaceStore.activeWorkspaceId)
-const today = new Date().toISOString().slice(0, 10)
+const workspaceName = computed(() => workspaceStore.activeWorkspace?.name || 'Workspace')
+const tabs = [{ value: 'overview', label: 'Overview' }, { value: 'transactions', label: 'Transactions' }, { value: 'accounts', label: 'Accounts' }, { value: 'bills', label: 'Bills' }, { value: 'savings', label: 'Savings' }]
+const rangeChoices = [{ value: 'this-month', label: 'This month' }, { value: 'last-month', label: 'Last month' }, { value: 'this-year', label: 'This year' }, { value: 'custom', label: 'Custom' }]
+const transactionTypes = [{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfer' }]
+const categoryColors = ['#6d4aff', '#8b5cf6', '#3b82f6', '#14b8a6', '#f59e0b', '#94a3b8']
+
+const activeTab = ref(validTab(route.query.tab) ? route.query.tab : 'overview')
+const periodMode = ref('this-month')
 const summaryMonth = ref(today.slice(0, 7))
+const customStart = ref(`${today.slice(0, 7)}-01`)
+const customEnd = ref(today)
+const activeCurrency = ref('')
 const accounts = ref([])
 const transactions = ref([])
 const summaries = ref([])
+const chartData = ref([])
 const obligations = ref([])
-const netWorthView = ref({ asOf: null, currencies: [], liabilities: [], snapshots: [] })
 const savingsGoals = ref([])
 const goalOptions = ref([])
+const netWorthView = ref({ asOf: null, currencies: [], liabilities: [], snapshots: [] })
 const loading = ref(false)
 const savingAccount = ref(false)
 const savingTransaction = ref(false)
-const previewingObligation = ref(false)
-const savingObligation = ref(false)
 const savingNetWorthSnapshot = ref(false)
+const savingObligation = ref(false)
+const previewingObligation = ref(false)
+const previewingSavingsGoal = ref(false)
+const savingSavingsGoal = ref(false)
 const previewingImport = ref(false)
+const committingImport = ref(false)
+const transactionOpen = ref(false)
+const accountOpen = ref(false)
+const obligationOpen = ref(false)
+const savingsGoalOpen = ref(false)
+const importOpen = ref(false)
+const editingAccountId = ref('')
+const editingTransactionId = ref('')
+const transactionType = ref('expense')
 const obligationPreview = ref(null)
+const savingsGoalPreview = ref(null)
 const importFormat = ref('csv')
 const importContent = ref('')
 const importPreview = ref(null)
 const importIdempotencyKey = ref('')
-const committingImport = ref(false)
 const importCommitResult = ref(null)
-const previewingSavingsGoal = ref(false)
-const savingSavingsGoal = ref(false)
-const savingsGoalPreview = ref(null)
-
-const primarySummary = computed(() => summaries.value[0] || null)
+const transactionSearch = ref('')
+const transactionFilterAccount = ref('')
+const transactionFilterCategory = ref('')
+const transactionFilterType = ref('')
+const transactionFilterState = ref('')
 
 const accountForm = reactive({ name: '', kind: 'asset', type: 'checking', currency: 'USD', openingBalance: '0.00' })
-const transactionForm = reactive({ accountId: '', description: '', amount: '', date: today, direction: 'outflow', flow: 'expense', state: 'actual', category: '' })
+const transactionForm = reactive({ accountId: '', sourceAccountId: '', destinationAccountId: '', description: '', amount: '', date: today, category: '', state: 'actual', notes: '' })
 const obligationForm = reactive({ accountId: '', name: '', amount: '', startDate: today, frequency: 'monthly', direction: 'outflow', flow: 'expense', state: 'projected', category: '', reminderTime: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })
 const savingsGoalForm = reactive({ goalId: '', accountId: '', targetBalance: '', targetDate: '' })
 
-function parseMinor(value) {
-  const normalized = String(value ?? '').trim().replace(/,/g, '')
-  if (!/^-?\d+(?:\.\d{0,2})?$/.test(normalized)) return null
-  const negative = normalized.startsWith('-')
-  const unsigned = negative ? normalized.slice(1) : normalized
-  const [whole, fraction = ''] = unsigned.split('.')
-  const minor = Number(whole) * 100 + Number(`${fraction}00`.slice(0, 2))
-  if (!Number.isSafeInteger(minor)) return null
-  return negative ? -minor : minor
-}
+const availableCurrencies = computed(() => [...new Set([...summaries.value.map((item) => item.currency), ...accounts.value.map((item) => item.currency)])].sort())
+const activeSummary = computed(() => summaries.value.find((item) => item.currency === activeCurrency.value) || summaries.value[0] || null)
+const activeSummaryCurrency = computed(() => activeSummary.value?.currency || activeCurrency.value || availableCurrencies.value[0] || 'USD')
+const assetAccounts = computed(() => accounts.value.filter((account) => account.kind === 'asset'))
+const liabilityAccounts = computed(() => accounts.value.filter((account) => account.kind === 'liability'))
+const compatibleDestinationAccounts = computed(() => { const source = accounts.value.find((account) => account.id === transactionForm.sourceAccountId); return accounts.value.filter((account) => account.id !== transactionForm.sourceAccountId && (!source || account.currency === source.currency)) })
+const selectedTransactionCurrency = computed(() => { const accountId = transactionType.value === 'transfer' ? transactionForm.sourceAccountId : transactionForm.accountId; return accounts.value.find((account) => account.id === accountId)?.currency || activeSummaryCurrency.value })
+const hasFinanceData = computed(() => accounts.value.length > 0 || transactions.value.length > 0)
+const rangeBounds = computed(() => getRangeBounds(periodMode.value, summaryMonth.value, customStart.value, customEnd.value))
+const chartLabel = computed(() => chartData.value.length > 6 ? 'Last 12 months' : 'Last 6 months')
+const chartMaxMinor = computed(() => Math.max(1, ...chartData.value.flatMap((item) => [item.incomeMinor, item.expenseMinor])))
+const spendingBreakdown = computed(() => { const totals = new Map(); transactions.value.filter((transaction) => transaction.currency === activeSummaryCurrency.value && transaction.flow === 'expense' && transaction.state === 'actual' && isInRange(transaction.date)).forEach((transaction) => { const category = transaction.category || 'Uncategorized'; totals.set(category, (totals.get(category) || 0) + Number(transaction.amountMinor || 0)) }); const total = [...totals.values()].reduce((sum, value) => sum + value, 0); return [...totals.entries()].sort((left, right) => right[1] - left[1]).slice(0, 6).map(([category, amountMinor], index) => ({ category, amountMinor, percent: total ? Math.round((amountMinor / total) * 100) : 0, color: categoryColors[index % categoryColors.length] })) })
+const spendingTotalMinor = computed(() => spendingBreakdown.value.reduce((sum, item) => sum + item.amountMinor, 0))
+const sortedObligations = computed(() => [...obligations.value].sort((left, right) => String(left.nextOccurrenceDate || left.startDate).localeCompare(String(right.nextOccurrenceDate || right.startDate))))
+const upcomingBills = computed(() => sortedObligations.value.filter((obligation) => (obligation.nextOccurrenceDate || obligation.startDate || '') >= today))
+const recentTransactions = computed(() => [...transactions.value].sort((left, right) => `${right.date}-${right.createdAt || ''}`.localeCompare(`${left.date}-${left.createdAt || ''}`)))
+const categoryOptions = computed(() => [...new Set(transactions.value.map((transaction) => transaction.category).filter(Boolean))].sort())
+const filteredTransactions = computed(() => transactions.value.filter((transaction) => { const query = transactionSearch.value.trim().toLowerCase(); const matchesQuery = !query || `${transaction.description} ${transaction.category || ''}`.toLowerCase().includes(query); return matchesQuery && (!transactionFilterAccount.value || transaction.accountId === transactionFilterAccount.value) && (!transactionFilterCategory.value || transaction.category === transactionFilterCategory.value) && (!transactionFilterType.value || transaction.flow === transactionFilterType.value) && (!transactionFilterState.value || transaction.state === transactionFilterState.value) }))
+const transactionGroups = computed(() => { const groups = new Map(); filteredTransactions.value.forEach((transaction) => { if (!groups.has(transaction.date)) groups.set(transaction.date, []); groups.get(transaction.date).push(transaction) }); return [...groups.entries()].sort((left, right) => right[0].localeCompare(left[0])).map(([date, items]) => ({ date, transactions: items })) })
+const categoryTotals = computed(() => { const totals = new Map(); filteredTransactions.value.filter((transaction) => transaction.flow === 'expense').forEach((transaction) => { const category = transaction.category || 'Uncategorized'; totals.set(category, (totals.get(category) || 0) + Number(transaction.amountMinor || 0)) }); return [...totals.entries()].sort((left, right) => right[1] - left[1]).map(([category, amountMinor]) => ({ category, amountMinor })) })
+const metricCards = computed(() => { const summary = activeSummary.value; const currency = activeSummaryCurrency.value; const income = summary?.actual?.incomeMinor || 0; const expenses = summary?.actual?.expenseMinor || 0; const cashFlow = summary?.actual?.netCashFlowMinor || 0; const savingsRate = income > 0 ? Math.round((cashFlow / income) * 100) : null; return [{ label: 'Net worth', value: summary ? formatMinor(summary.netWorthMinor, currency) : '—', caption: summary ? 'Assets minus liabilities' : 'Add an account to begin', icon: WalletCards, tone: 'accent' }, { label: 'Income', value: summary ? formatMinor(income, currency) : '—', caption: periodMode.value === 'this-year' ? 'This year' : 'In this period', icon: ArrowDownLeft, tone: 'positive' }, { label: 'Expenses', value: summary ? formatMinor(expenses, currency) : '—', caption: periodMode.value === 'this-year' ? 'This year' : 'In this period', icon: ArrowUpRight, tone: 'negative' }, { label: 'Net cash flow', value: summary ? signedMinor(cashFlow, currency) : '—', caption: savingsRate === null ? 'Income retention unavailable' : `${savingsRate}% of income retained`, icon: cashFlow >= 0 ? ArrowDownLeft : ArrowUpRight, tone: cashFlow >= 0 ? 'positive' : 'negative' }] })
 
-function formatMinor(value, currency) {
-  const minor = Number(value) || 0
-  const sign = minor < 0 ? '-' : ''
-  const absolute = Math.abs(minor)
-  return `${sign}${currency} ${(absolute / 100).toFixed(2)}`
-}
+function localYmd(date = new Date()) { const year = date.getFullYear(); const month = String(date.getMonth() + 1).padStart(2, '0'); const day = String(date.getDate()).padStart(2, '0'); return `${year}-${month}-${day}` }
+function validTab(value) { return tabs.some((tab) => tab.value === value) }
+function parseMinor(value) { const normalized = String(value ?? '').trim().replace(/,/g, ''); if (!/^\d+(?:\.\d{0,2})?$/.test(normalized)) return null; const [whole, fraction = ''] = normalized.split('.'); const minor = Number(whole) * 100 + Number(`${fraction}00`.slice(0, 2)); return Number.isSafeInteger(minor) ? minor : null }
+function formatMinor(value, currency = 'USD') { const minor = Number(value); if (!Number.isFinite(minor)) return '—'; try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD', currencyDisplay: 'symbol' }).format(minor / 100) } catch { return `${currency || 'USD'} ${(minor / 100).toFixed(2)}` } }
+function formatCompactMinor(value, currency) { const minor = Number(value) || 0; try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD', currencyDisplay: 'symbol', notation: 'compact', maximumFractionDigits: 1 }).format(minor / 100) } catch { return formatMinor(minor, currency) } }
+function signedMinor(value, currency) { const minor = Number(value) || 0; return `${minor >= 0 ? '+' : '−'}${formatMinor(Math.abs(minor), currency)}` }
+function signedAmount(transaction) { return `${transaction.direction === 'inflow' ? '+' : '−'}${formatMinor(transaction.amountMinor, transaction.currency)}` }
+function formatShortDate(value) { if (!value) return '—'; const date = new Date(`${value}T00:00:00`); return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date) }
+function formatGroupDate(value) { if (value === today) return 'Today'; const date = new Date(`${value}T00:00:00`); return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(date) }
+function formatBillDate(value) { if (!value) return 'No date'; const date = new Date(`${value}T00:00:00`); return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(date) }
+function accountName(accountId) { return accounts.value.find((account) => account.id === accountId)?.name || 'Unknown account' }
+function accountTypeLabel(type) { return String(type || 'other').replace('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) }
+function goalPercent(goal) { return Math.round(Math.max(0, Math.min(1, Number(goal.progress || 0))) * 100) }
+function snapshotNetWorthLabel(snapshot) { return (snapshot?.currencies || []).map((item) => formatMinor(item.netWorthMinor, item.currency)).join(' · ') }
+function monthKeyFromOffset(month, offset) { const [year, monthNumber] = month.split('-').map(Number); return new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7) }
+function monthKeysBetween(start, end) { const keys = []; let cursor = start.slice(0, 7); const last = end.slice(0, 7); while (cursor <= last && keys.length < 24) { keys.push(cursor); cursor = monthKeyFromOffset(cursor, 1) } return keys }
+function getRangeBounds(mode, month, start, end) { if (mode === 'custom') return { from: start || `${month}-01`, to: end || today }; if (mode === 'this-year') return { from: `${month.slice(0, 4)}-01-01`, to: `${month.slice(0, 4)}-12-31` }; const target = mode === 'last-month' ? monthKeyFromOffset(today.slice(0, 7), -1) : month; const [year, monthNumber] = target.split('-').map(Number); const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate(); return { from: `${target}-01`, to: `${target}-${String(lastDay).padStart(2, '0')}` } }
+function isInRange(date) { return date >= rangeBounds.value.from && date <= rangeBounds.value.to }
+function emptySummary(currency) { return { currency, actual: { incomeMinor: 0, expenseMinor: 0, netCashFlowMinor: 0 }, pending: { incomeMinor: 0, expenseMinor: 0, netCashFlowMinor: 0 }, projected: { incomeMinor: 0, expenseMinor: 0, netCashFlowMinor: 0 }, assetsMinor: 0, liabilitiesMinor: 0, netWorthMinor: 0 } }
+function addFlow(summary, state, transaction) { if (!summary[state]) return; if (transaction.flow === 'income') summary[state].incomeMinor += transaction.amountMinor; if (transaction.flow === 'expense') summary[state].expenseMinor += transaction.amountMinor; summary[state].netCashFlowMinor = summary[state].incomeMinor - summary[state].expenseMinor }
+function aggregateSummaries(responses) { const result = new Map(); responses.forEach((response, index) => { const isLatest = index === responses.length - 1; ;(response?.currencies || []).forEach((currencySummary) => { const summary = result.get(currencySummary.currency) || emptySummary(currencySummary.currency); ['actual', 'pending', 'projected'].forEach((state) => { summary[state].incomeMinor += Number(currencySummary[state]?.incomeMinor || 0); summary[state].expenseMinor += Number(currencySummary[state]?.expenseMinor || 0); summary[state].netCashFlowMinor = summary[state].incomeMinor - summary[state].expenseMinor }); if (isLatest) { summary.assetsMinor = Number(currencySummary.assetsMinor || 0); summary.liabilitiesMinor = Number(currencySummary.liabilitiesMinor || 0); summary.netWorthMinor = Number(currencySummary.netWorthMinor || 0) } result.set(currencySummary.currency, summary) }) }); return [...result.values()].sort((left, right) => left.currency.localeCompare(right.currency)) }
+function summariesFromTransactions(records) { const result = new Map(accounts.value.map((account) => [account.currency, emptySummary(account.currency)])); accounts.value.forEach((account) => { const summary = result.get(account.currency); if (account.kind === 'liability') summary.liabilitiesMinor += Number(account.openingBalanceMinor || 0); else summary.assetsMinor += Number(account.openingBalanceMinor || 0) }); records.filter((transaction) => isInRange(transaction.date)).forEach((transaction) => { const summary = result.get(transaction.currency) || emptySummary(transaction.currency); addFlow(summary, transaction.state || 'actual', { ...transaction, amountMinor: Number(transaction.amountMinor || 0) }); result.set(transaction.currency, summary) }); netWorthView.value.currencies.forEach((currency) => { const summary = result.get(currency.currency) || emptySummary(currency.currency); summary.assetsMinor = Number(currency.assetsMinor || 0); summary.liabilitiesMinor = Number(currency.liabilitiesMinor || 0); summary.netWorthMinor = Number(currency.netWorthMinor || 0); result.set(currency.currency, summary) }); return [...result.values()].sort((left, right) => left.currency.localeCompare(right.currency)) }
 
-function snapshotNetWorthLabel(snapshot) {
-  return (snapshot?.currencies || []).map((item) => `${item.currency} ${formatMinor(item.netWorthMinor, item.currency)}`).join(' · ')
-}
+async function loadData() { if (!activeWorkspaceId.value) return; loading.value = true; try { const bounds = rangeBounds.value; const chartMonths = periodMode.value === 'this-year' ? monthKeysBetween(`${summaryMonth.value.slice(0, 4)}-01-01`, `${summaryMonth.value.slice(0, 4)}-12-31`) : Array.from({ length: 6 }, (_, index) => monthKeyFromOffset(summaryMonth.value, index - 5)); const summaryMonths = periodMode.value === 'this-year' ? chartMonths : [periodMode.value === 'last-month' ? monthKeyFromOffset(today.slice(0, 7), -1) : summaryMonth.value]; const requestMonths = [...new Set([...chartMonths, ...summaryMonths])]; const [nextAccounts, nextTransactions, nextObligations, nextSavingsGoals, nextNetWorth, ...summaryResponses] = await Promise.all([fetchFinanceAccounts(activeWorkspaceId.value), fetchFinanceTransactions(activeWorkspaceId.value, { limit: 5000, from: bounds.from, to: bounds.to }), fetchFinanceObligations(activeWorkspaceId.value), fetchFinanceSavingsGoals(activeWorkspaceId.value), fetchFinanceNetWorth(activeWorkspaceId.value), ...requestMonths.map((month) => fetchFinanceSummary(activeWorkspaceId.value, month))]); accounts.value = nextAccounts; transactions.value = nextTransactions; obligations.value = nextObligations; savingsGoals.value = nextSavingsGoals; netWorthView.value = nextNetWorth; summaries.value = periodMode.value === 'custom' ? summariesFromTransactions(nextTransactions) : aggregateSummaries(summaryMonths.map((month) => summaryResponses[requestMonths.indexOf(month)])); const chartResponseMap = new Map(requestMonths.map((month, index) => [month, summaryResponses[index]])); chartData.value = chartMonths.map((month) => { const summary = chartResponseMap.get(month)?.currencies?.find((item) => item.currency === activeCurrency.value) || chartResponseMap.get(month)?.currencies?.[0]; return { month, label: new Intl.DateTimeFormat(undefined, { month: 'short' }).format(new Date(`${month}-01T00:00:00`)), incomeMinor: Number(summary?.actual?.incomeMinor || 0), expenseMinor: Number(summary?.actual?.expenseMinor || 0) } }); if (!activeCurrency.value || !availableCurrencies.value.includes(activeCurrency.value)) activeCurrency.value = summaries.value[0]?.currency || availableCurrencies.value[0] || ''; chartData.value = chartData.value.map((bar) => { const ratio = chartMaxMinor.value || 1; return { ...bar, incomePercent: bar.incomeMinor ? Math.max(5, Math.round((bar.incomeMinor / ratio) * 100)) : 0, expensePercent: bar.expenseMinor ? Math.max(5, Math.round((bar.expenseMinor / ratio) * 100)) : 0 } }) } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not load finance data') } finally { loading.value = false } }
+async function loadGoalOptions() { const uid = authStore.user?.uid; if (!uid) return; try { goalOptions.value = (await listGoals(uid)).filter((goal) => !['archived', 'completed'].includes(goal.status)) } catch { goalOptions.value = [] } }
+function setActiveTab(tab) { if (!validTab(tab)) return; activeTab.value = tab; router.replace({ query: { ...route.query, tab: tab === 'overview' ? undefined : tab } }) }
+function changeRange(mode) { periodMode.value = mode; if (mode === 'custom' && (!customStart.value || !customEnd.value)) { customStart.value = `${summaryMonth.value}-01`; customEnd.value = today } loadData() }
+function onMonthChange() { periodMode.value = 'this-month'; loadData() }
+function shiftSummaryMonth(offset) { summaryMonth.value = monthKeyFromOffset(summaryMonth.value, offset); periodMode.value = 'this-month'; loadData() }
+function lastUsedAccount(currency = '') { try { const id = localStorage.getItem('finance:lastUsedAccountId'); return accounts.value.find((account) => account.id === id && (!currency || account.currency === currency)) || null } catch { return null } }
+function resetTransactionForm() { const preferred = lastUsedAccount() || accounts.value[0]; Object.assign(transactionForm, { accountId: preferred?.id || '', sourceAccountId: preferred?.id || '', destinationAccountId: accounts.value.find((account) => account.id !== preferred?.id && (!preferred || account.currency === preferred.currency))?.id || '', description: '', amount: '', date: today, category: '', state: 'actual', notes: '' }) }
+function openTransaction(type = 'expense') { editingTransactionId.value = ''; resetTransactionForm(); setTransactionType(type); transactionOpen.value = true }
+function setTransactionType(type) { transactionType.value = type }
+function closeTransaction() { if (!savingTransaction.value) transactionOpen.value = false }
+function editTransaction(transaction) { if (transaction.flow === 'transfer') return ElMessage.info('Transfers are linked ledger pairs; remove and re-add the transfer to change it'); editingTransactionId.value = transaction.id; transactionType.value = transaction.flow === 'income' ? 'income' : 'expense'; Object.assign(transactionForm, { accountId: transaction.accountId, sourceAccountId: '', destinationAccountId: '', description: transaction.description || '', amount: (Number(transaction.amountMinor || 0) / 100).toFixed(2), date: transaction.date, category: transaction.category || '', state: transaction.state || 'actual', notes: transaction.notes || '' }); transactionOpen.value = true }
+async function submitTransaction(keepOpen = false) { const amountMinor = parseMinor(transactionForm.amount); if (!amountMinor) return ElMessage.error('Enter a valid amount with up to two decimals'); if (transactionType.value === 'transfer' && transactionForm.sourceAccountId === transactionForm.destinationAccountId) return ElMessage.error('Choose different source and destination accounts'); savingTransaction.value = true; const wasEditing = Boolean(editingTransactionId.value); try { if (transactionType.value === 'transfer') { if (wasEditing) return ElMessage.error('Edit transfers from the linked transaction pair'); await createFinanceTransfer(activeWorkspaceId.value, { sourceAccountId: transactionForm.sourceAccountId, destinationAccountId: transactionForm.destinationAccountId, amountMinor, description: transactionForm.description, date: transactionForm.date, state: transactionForm.state, notes: transactionForm.notes }) } else { const payload = { accountId: transactionForm.accountId, amountMinor, description: transactionForm.description, date: transactionForm.date, category: transactionForm.category, notes: transactionForm.notes, state: transactionForm.state, direction: transactionType.value === 'income' ? 'inflow' : 'outflow', flow: transactionType.value }; if (wasEditing) await updateFinanceTransaction(activeWorkspaceId.value, editingTransactionId.value, payload); else await createFinanceTransaction(activeWorkspaceId.value, payload); try { localStorage.setItem('finance:lastUsedAccountId', transactionForm.accountId) } catch (error) { void error } } await loadData(); ElMessage.success(wasEditing ? 'Transaction updated' : transactionType.value === 'transfer' ? 'Transfer saved' : 'Transaction saved'); if (keepOpen) { const type = transactionType.value; editingTransactionId.value = ''; resetTransactionForm(); setTransactionType(type) } else transactionOpen.value = false } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not save transaction') } finally { savingTransaction.value = false } }
+function openAccount(account = null) { editingAccountId.value = account?.id || ''; Object.assign(accountForm, { name: account?.name || '', kind: account?.kind || 'asset', type: account?.type || 'checking', currency: account?.currency || activeSummaryCurrency.value || 'USD', openingBalance: '0.00' }); accountOpen.value = true }
+function closeAccount() { if (!savingAccount.value) accountOpen.value = false }
+async function submitAccount() { const openingBalanceMinor = parseMinor(accountForm.openingBalance); if (!editingAccountId.value && openingBalanceMinor === null) return ElMessage.error('Enter a valid opening balance with up to two decimals'); savingAccount.value = true; const wasEditing = Boolean(editingAccountId.value); try { if (wasEditing) await updateFinanceAccount(activeWorkspaceId.value, editingAccountId.value, { name: accountForm.name, kind: accountForm.kind, type: accountForm.type }); else await createFinanceAccount(activeWorkspaceId.value, { ...accountForm, currency: accountForm.currency.toUpperCase(), openingBalanceMinor }); await loadData(); accountOpen.value = false; ElMessage.success(wasEditing ? 'Account updated' : 'Account added') } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not save account') } finally { savingAccount.value = false } }
+async function removeTransaction(transaction) { try { await ElMessageBox.confirm(`Remove “${transaction.description}”?`, 'Remove transaction', { type: 'warning' }); await deleteFinanceTransaction(activeWorkspaceId.value, transaction.id); await loadData(); ElMessage.success('Transaction removed') } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.response?.data?.error || 'Could not remove transaction') } }
+function clearTransactionFilters() { transactionSearch.value = ''; transactionFilterAccount.value = ''; transactionFilterCategory.value = ''; transactionFilterType.value = ''; transactionFilterState.value = '' }
+async function captureNetWorthSnapshot() { savingNetWorthSnapshot.value = true; try { await createFinanceNetWorthSnapshot(activeWorkspaceId.value, today); netWorthView.value = await fetchFinanceNetWorth(activeWorkspaceId.value); ElMessage.success('Net-worth snapshot captured') } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not capture snapshot') } finally { savingNetWorthSnapshot.value = false } }
+function openObligation() { obligationPreview.value = null; Object.assign(obligationForm, { accountId: accounts.value[0]?.id || '', name: '', amount: '', startDate: today, frequency: 'monthly', direction: 'outflow', flow: 'expense', state: 'projected', category: '', reminderTime: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' }); obligationOpen.value = true }
+function closeObligation() { if (!savingObligation.value) obligationOpen.value = false }
+async function previewObligation() { const amountMinor = parseMinor(obligationForm.amount); if (!amountMinor) return ElMessage.error('Enter a valid obligation amount'); previewingObligation.value = true; try { obligationPreview.value = await previewFinanceObligation(activeWorkspaceId.value, { ...obligationForm, amountMinor }) } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not preview bill') } finally { previewingObligation.value = false } }
+async function confirmObligation() { if (!obligationPreview.value) return; savingObligation.value = true; try { await createFinanceObligation(activeWorkspaceId.value, { ...obligationForm, amountMinor: obligationPreview.value.obligation.amountMinor }); await loadData(); obligationOpen.value = false; ElMessage.success('Recurring bill added') } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not create bill') } finally { savingObligation.value = false } }
+function openSavingsGoal() { savingsGoalPreview.value = null; if (!savingsGoalForm.goalId) savingsGoalForm.goalId = goalOptions.value[0]?.id || ''; if (!savingsGoalForm.accountId) savingsGoalForm.accountId = assetAccounts.value[0]?.id || ''; savingsGoalOpen.value = true }
+function closeSavingsGoal() { if (!savingSavingsGoal.value) savingsGoalOpen.value = false }
+async function previewSavingsGoal() { const targetBalanceMinor = parseMinor(savingsGoalForm.targetBalance); if (!targetBalanceMinor) return ElMessage.error('Enter a valid target balance'); previewingSavingsGoal.value = true; try { savingsGoalPreview.value = await previewFinanceSavingsGoal(activeWorkspaceId.value, { ...savingsGoalForm, targetBalanceMinor }) } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not preview goal link') } finally { previewingSavingsGoal.value = false } }
+async function confirmSavingsGoal() { if (!savingsGoalPreview.value) return; savingSavingsGoal.value = true; try { await createFinanceSavingsGoal(activeWorkspaceId.value, { ...savingsGoalForm, targetBalanceMinor: savingsGoalPreview.value.link.targetBalanceMinor }); await loadData(); savingsGoalOpen.value = false; ElMessage.success('Savings goal linked') } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not link savings goal') } finally { savingSavingsGoal.value = false } }
+function closeImport() { if (!committingImport.value) importOpen.value = false }
+function newImportIdempotencyKey() { if (typeof globalThis.crypto?.randomUUID === 'function') return `finance-import-${globalThis.crypto.randomUUID()}`; return `finance-import-${Date.now()}-${Math.random().toString(36).slice(2)}` }
+async function runImportPreview() { previewingImport.value = true; try { importPreview.value = await previewFinanceImport(activeWorkspaceId.value, importFormat.value, importContent.value); importIdempotencyKey.value = newImportIdempotencyKey(); importCommitResult.value = null } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not preview import') } finally { previewingImport.value = false } }
+async function commitImport() { if (!importPreview.value || importPreview.value.invalidCount) return; committingImport.value = true; try { importCommitResult.value = await commitFinanceImport(activeWorkspaceId.value, importFormat.value, importContent.value, importIdempotencyKey.value || newImportIdempotencyKey()); await loadData(); ElMessage.success(importCommitResult.value?.idempotent ? 'Import already committed; no duplicates created' : 'Import committed'); importOpen.value = false } catch (error) { ElMessage.error(error?.response?.data?.error || 'Could not commit import') } finally { committingImport.value = false } }
 
-function accountName(accountId) {
-  return accounts.value.find((account) => account.id === accountId)?.name || 'Unknown account'
-}
-
-function scrollToSection(id) {
-  if (typeof document === 'undefined') return
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-function focusRequestedSavingsGoal() {
-  if (!route.query.goalId || typeof document === 'undefined') return
-  nextTick(() => document.getElementById('finance-savings-goals')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
-}
-
-async function loadData() {
-  if (!activeWorkspaceId.value) return
-  loading.value = true
-  try {
-    const [nextAccounts, nextTransactions, nextSummary, nextObligations, nextSavingsGoals, nextNetWorth] = await Promise.all([
-      fetchFinanceAccounts(activeWorkspaceId.value),
-      fetchFinanceTransactions(activeWorkspaceId.value, { limit: 100 }),
-      fetchFinanceSummary(activeWorkspaceId.value, summaryMonth.value),
-      fetchFinanceObligations(activeWorkspaceId.value),
-      fetchFinanceSavingsGoals(activeWorkspaceId.value),
-      fetchFinanceNetWorth(activeWorkspaceId.value),
-    ])
-    accounts.value = nextAccounts
-    transactions.value = nextTransactions
-    summaries.value = nextSummary.currencies || []
-    obligations.value = nextObligations
-    savingsGoals.value = nextSavingsGoals
-    netWorthView.value = nextNetWorth
-    if (!transactionForm.accountId && accounts.value[0]) transactionForm.accountId = accounts.value[0].id
-    if (!obligationForm.accountId && accounts.value[0]) obligationForm.accountId = accounts.value[0].id
-    if (!savingsGoalForm.accountId && accounts.value[0]) savingsGoalForm.accountId = accounts.value[0].id
-    focusRequestedSavingsGoal()
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not load finance data')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function captureNetWorthSnapshot() {
-  savingNetWorthSnapshot.value = true
-  try {
-    await createFinanceNetWorthSnapshot(activeWorkspaceId.value, today)
-    netWorthView.value = await fetchFinanceNetWorth(activeWorkspaceId.value)
-    ElMessage.success('Net-worth snapshot captured')
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not capture net-worth snapshot')
-  } finally {
-    savingNetWorthSnapshot.value = false
-  }
-}
-
-async function loadGoalOptions() {
-  const uid = authStore.user?.uid
-  if (!uid) {
-    goalOptions.value = []
-    return
-  }
-  try {
-    goalOptions.value = (await listGoals(uid)).filter((goal) => !['archived', 'completed'].includes(goal.status))
-    if (!savingsGoalForm.goalId && goalOptions.value[0]) savingsGoalForm.goalId = goalOptions.value[0].id
-  } catch {
-    goalOptions.value = []
-  }
-}
-
-async function previewObligation() {
-  const amountMinor = parseMinor(obligationForm.amount)
-  if (!amountMinor || amountMinor < 0) return ElMessage.error('Enter a valid obligation amount with up to two decimals')
-  previewingObligation.value = true
-  try {
-    obligationPreview.value = await previewFinanceObligation(activeWorkspaceId.value, { ...obligationForm, amountMinor })
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not preview obligation')
-  } finally {
-    previewingObligation.value = false
-  }
-}
-
-async function confirmObligation() {
-  if (!obligationPreview.value) return
-  savingObligation.value = true
-  try {
-    await createFinanceObligation(activeWorkspaceId.value, { ...obligationForm, amountMinor: obligationPreview.value.obligation.amountMinor })
-    obligationPreview.value = null
-    await loadData()
-    ElMessage.success('Recurring obligation linked to the first task and transaction')
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not create obligation')
-  } finally {
-    savingObligation.value = false
-  }
-}
-
-async function runImportPreview() {
-  previewingImport.value = true
-  try {
-    importPreview.value = await previewFinanceImport(activeWorkspaceId.value, importFormat.value, importContent.value)
-    importIdempotencyKey.value = newImportIdempotencyKey()
-    importCommitResult.value = null
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not preview import')
-  } finally {
-    previewingImport.value = false
-  }
-}
-
-function newImportIdempotencyKey() {
-  if (typeof globalThis.crypto?.randomUUID === 'function') return `finance-import-${globalThis.crypto.randomUUID()}`
-  return `finance-import-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-async function commitImport() {
-  if (!importPreview.value || importPreview.value.invalidCount) return
-  if (!importIdempotencyKey.value) importIdempotencyKey.value = newImportIdempotencyKey()
-  committingImport.value = true
-  try {
-    importCommitResult.value = await commitFinanceImport(activeWorkspaceId.value, importFormat.value, importContent.value, importIdempotencyKey.value)
-    await loadData()
-    ElMessage.success(importCommitResult.value?.idempotent ? 'Import was already committed; no duplicates created' : 'Import committed')
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not commit import')
-  } finally {
-    committingImport.value = false
-  }
-}
-
-async function submitAccount() {
-  const openingBalanceMinor = parseMinor(accountForm.openingBalance)
-  if (openingBalanceMinor === null) return ElMessage.error('Enter a valid opening balance with up to two decimals')
-  savingAccount.value = true
-  try {
-    await createFinanceAccount(activeWorkspaceId.value, { ...accountForm, currency: accountForm.currency.toUpperCase(), openingBalanceMinor })
-    accountForm.name = ''
-    accountForm.openingBalance = '0.00'
-    await loadData()
-    ElMessage.success('Account added')
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not add account')
-  } finally {
-    savingAccount.value = false
-  }
-}
-
-async function submitTransaction() {
-  const account = accounts.value.find((item) => item.id === transactionForm.accountId)
-  const amountMinor = parseMinor(transactionForm.amount)
-  if (!account) return ElMessage.error('Choose an account')
-  if (!amountMinor || amountMinor < 0) return ElMessage.error('Enter a valid transaction amount with up to two decimals')
-  savingTransaction.value = true
-  try {
-    await createFinanceTransaction(activeWorkspaceId.value, { ...transactionForm, amountMinor })
-    transactionForm.description = ''
-    transactionForm.amount = ''
-    transactionForm.category = ''
-    await loadData()
-    ElMessage.success('Transaction added')
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not add transaction')
-  } finally {
-    savingTransaction.value = false
-  }
-}
-
-async function removeTransaction(transaction) {
-  try {
-    await ElMessageBox.confirm(`Remove “${transaction.description}”?`, 'Remove transaction', { type: 'warning' })
-    await deleteFinanceTransaction(activeWorkspaceId.value, transaction.id)
-    await loadData()
-    ElMessage.success('Transaction removed')
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.response?.data?.error || 'Could not remove transaction')
-  }
-}
-
-async function previewSavingsGoal() {
-  const targetBalanceMinor = parseMinor(savingsGoalForm.targetBalance)
-  if (!targetBalanceMinor || targetBalanceMinor < 0) return ElMessage.error('Enter a valid target balance with up to two decimals')
-  previewingSavingsGoal.value = true
-  try {
-    savingsGoalPreview.value = await previewFinanceSavingsGoal(activeWorkspaceId.value, { ...savingsGoalForm, targetBalanceMinor })
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not preview savings goal link')
-  } finally {
-    previewingSavingsGoal.value = false
-  }
-}
-
-async function confirmSavingsGoal() {
-  if (!savingsGoalPreview.value) return
-  savingSavingsGoal.value = true
-  try {
-    await createFinanceSavingsGoal(activeWorkspaceId.value, { ...savingsGoalForm, targetBalanceMinor: savingsGoalPreview.value.link.targetBalanceMinor })
-    savingsGoalPreview.value = null
-    await loadData()
-    ElMessage.success('Savings goal linked to Finance and Goals')
-  } catch (error) {
-    ElMessage.error(error?.response?.data?.error || 'Could not link savings goal')
-  } finally {
-    savingSavingsGoal.value = false
-  }
-}
-
-watch(activeWorkspaceId, () => {
-  loadData()
-  loadGoalOptions()
-})
-onMounted(() => {
-  loadData()
-  loadGoalOptions()
-})
+watch(() => route.query.tab, (tab) => { if (validTab(tab)) activeTab.value = tab })
+watch(activeWorkspaceId, () => { loadData(); loadGoalOptions() })
+watch(() => accountForm.type, (type) => { if (['credit_card', 'loan'].includes(type)) accountForm.kind = 'liability'; else if (['checking', 'savings', 'cash', 'investment'].includes(type)) accountForm.kind = 'asset' })
+onMounted(() => { loadData(); loadGoalOptions() })
 </script>
 
 <style scoped>
-.finance-input {
-  display: block;
-  width: 100%;
-  margin-top: 0.35rem;
-  border: 1px solid rgb(255 255 255 / 0.1);
-  border-radius: 0.5rem;
-  background: rgb(15 23 42 / 0.8);
-  padding: 0.6rem 0.75rem;
-  color: white;
-}
-
-.finance-input:focus {
-  border-color: rgb(129 140 248 / 0.8);
-  outline: none;
-  box-shadow: 0 0 0 2px rgb(99 102 241 / 0.2);
-}
-
-.finance-primary-button {
-  margin-top: 1rem;
-  border-radius: 0.5rem;
-  background: linear-gradient(90deg, rgb(79 70 229), rgb(124 58 237));
-  padding: 0.6rem 1rem;
-  color: white;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.finance-secondary-button {
-  border: 1px solid rgb(129 140 248 / 0.35);
-  border-radius: 0.5rem;
-  padding: 0.55rem 0.8rem;
-  color: rgb(224 231 255);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.finance-secondary-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.finance-primary-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.finance-fortress-hero {
-  scroll-margin-top: 1rem;
-}
-
-.finance-hero-button {
-  border: 1px solid rgb(167 243 208 / 0.35);
-  border-radius: 0.65rem;
-  background: rgb(52 211 153 / 0.92);
-  padding: 0.65rem 0.85rem;
-  color: rgb(2 44 34);
-  font-size: 0.75rem;
-  font-weight: 700;
-  transition: transform 160ms ease, background 160ms ease;
-}
-
-.finance-hero-button:hover {
-  background: rgb(110 231 183);
-  transform: translateY(-1px);
-}
-
-.finance-hero-button--muted {
-  background: rgb(15 23 42 / 0.65);
-  color: rgb(209 250 229);
-}
-
-.finance-hero-button--muted:hover {
-  background: rgb(15 23 42 / 0.9);
-}
-
-.finance-signal-card {
-  border: 1px solid rgb(255 255 255 / 0.08);
-  border-radius: 1rem;
-  background: rgb(15 23 42 / 0.64);
-  padding: 1rem;
-}
-
-.finance-signal-icon {
-  display: inline-flex;
-  height: 1.75rem;
-  width: 1.75rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.55rem;
-  background: rgb(16 185 129 / 0.12);
-  color: rgb(110 231 183);
-  font-size: 0.9rem;
-}
-
-.finance-text-link {
-  color: rgb(167 243 208);
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.finance-text-link:hover {
-  color: white;
-}
+.finance-page { min-height: 100%; background: var(--pc-bg); color: var(--pc-text); font-family: var(--pc-font); }
+.finance-shell { max-width: 1180px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+.finance-header, .finance-workspace-header, .finance-panel-heading, .finance-sheet-header, .finance-toolbar, .finance-toolbar-controls, .finance-workspace-actions, .finance-sheet-actions, .finance-date-heading, .finance-account-card-top, .finance-goal-heading, .finance-savings-top, .finance-savings-values, .finance-import-controls, .finance-metric-topline { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.finance-header { align-items: flex-end; margin-bottom: 1.5rem; }.finance-eyebrow { margin: 0 0 .45rem; color: var(--pc-accent-text); font-size: .7rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }.finance-header h1 { color: var(--pc-text); font-size: clamp(2rem, 4vw, 2.75rem); font-weight: 750; letter-spacing: -.05em; line-height: 1.1; }.finance-subtitle { margin-top: .55rem; color: var(--pc-text-muted); font-size: 1.05rem; }
+.finance-toolbar { flex-wrap: wrap; margin-bottom: 1rem; padding: .65rem; border: 1px solid var(--pc-border); border-radius: 1rem; background: var(--pc-surface); box-shadow: var(--pc-shadow-sm); }.finance-range-group { display: flex; flex-wrap: wrap; gap: .25rem; }.finance-filter-button, .finance-tab { border: 0; background: transparent; color: var(--pc-text-muted); cursor: pointer; font: 700 .78rem var(--pc-font); transition: color .15s ease, background .15s ease; }.finance-filter-button { padding: .55rem .75rem; border-radius: .65rem; }.finance-filter-button:hover, .finance-filter-button.is-active { background: var(--pc-accent-soft); color: var(--pc-accent-text); }.finance-toolbar-controls { flex-wrap: wrap; justify-content: flex-end; }.finance-month-control, .finance-custom-range { display: flex; align-items: center; gap: .35rem; color: var(--pc-text-subtle); font-size: .75rem; }.finance-control, .finance-input, .finance-search input { min-height: 2.35rem; border: 1px solid var(--pc-border-strong); border-radius: .65rem; background: var(--pc-surface); color: var(--pc-text); font: 500 .82rem var(--pc-font); outline: none; }.finance-control { padding: .45rem .7rem; }.finance-control:focus, .finance-input:focus, .finance-search:focus-within { border-color: var(--pc-accent); box-shadow: 0 0 0 3px var(--pc-focus-ring); }.finance-month-input { min-width: 8.8rem; text-align: center; }.finance-currency-select { min-width: 5rem; }.finance-icon-button, .finance-close-button, .finance-more-button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--pc-text-muted); cursor: pointer; }.finance-icon-button { height: 2rem; width: 2rem; border-radius: .55rem; }.finance-icon-button:hover, .finance-close-button:hover, .finance-more-button:hover { background: var(--pc-surface-2); color: var(--pc-text); }
+.finance-tabs { display: flex; gap: 1.5rem; overflow-x: auto; border-bottom: 1px solid var(--pc-border); margin-bottom: 1.5rem; }.finance-tab { position: relative; padding: .75rem .1rem .85rem; white-space: nowrap; font-size: .9rem; }.finance-tab.is-active { color: var(--pc-accent-text); }.finance-tab.is-active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; border-radius: 2px; background: var(--pc-accent); content: ''; }
+.finance-primary-button, .finance-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.55rem; border-radius: .7rem; cursor: pointer; font: 750 .84rem var(--pc-font); transition: transform .15s ease, background .15s ease, border-color .15s ease; }.finance-primary-button { border: 1px solid transparent; background: var(--pc-accent-fill); color: var(--pc-on-accent); padding: .65rem 1rem; box-shadow: 0 5px 14px rgba(79,70,229,.18); }.finance-primary-button:hover { background: var(--pc-accent-fill-hover); transform: translateY(-1px); }.finance-secondary-button { border: 1px solid var(--pc-border-strong); background: var(--pc-surface); color: var(--pc-text); padding: .6rem .9rem; }.finance-secondary-button:hover { border-color: var(--pc-accent); color: var(--pc-accent-text); }.finance-primary-button:disabled, .finance-secondary-button:disabled { cursor: not-allowed; opacity: .55; transform: none; }.finance-text-button { border: 0; background: transparent; color: var(--pc-accent-text); cursor: pointer; font: 750 .8rem var(--pc-font); }.finance-text-button:hover { color: var(--pc-accent-hover); }
+.finance-content { display: grid; gap: 1rem; }.finance-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; }.finance-metric-card, .finance-panel, .finance-account-card, .finance-savings-card, .finance-empty-card, .finance-loading { border: 1px solid var(--pc-border); border-radius: 1rem; background: var(--pc-surface); box-shadow: var(--pc-shadow-sm); }.finance-metric-card { min-height: 8.8rem; padding: 1rem 1.1rem; }.finance-metric-card--accent { background: linear-gradient(145deg, var(--pc-accent-soft), var(--pc-surface) 60%); }.finance-metric-topline { color: var(--pc-text-subtle); font-size: .78rem; font-weight: 700; }.finance-metric-card--accent .finance-metric-topline svg { color: var(--pc-accent-text); }.finance-metric-card--positive .finance-metric-topline svg { color: var(--pc-success); }.finance-metric-card--negative .finance-metric-topline svg { color: var(--pc-danger); }.finance-metric-card strong { display: block; margin-top: 1.1rem; color: var(--pc-text); font-size: clamp(1.55rem, 2.7vw, 2.15rem); font-weight: 780; letter-spacing: -.045em; }.finance-metric-card--accent strong { color: var(--pc-accent-text); }.finance-metric-card--positive strong { color: var(--pc-success); }.finance-metric-card--negative strong { color: var(--pc-danger); }.finance-metric-card small { display: block; margin-top: .3rem; color: var(--pc-text-subtle); font-size: .72rem; }
+.finance-overview-grid, .finance-two-column { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: 1rem; }.finance-two-column { grid-template-columns: repeat(2, minmax(0, 1fr)); }.finance-panel { padding: 1.25rem; }.finance-panel-heading { align-items: flex-start; }.finance-panel-heading h2, .finance-workspace-header h2, .finance-empty-card h2 { color: var(--pc-text); font-size: 1.05rem; font-weight: 760; letter-spacing: -.02em; }.finance-panel-heading p, .finance-workspace-header > div > p:last-child, .finance-empty-card p, .finance-sheet-header p { margin-top: .25rem; color: var(--pc-text-subtle); font-size: .78rem; }.finance-panel-note { color: var(--pc-text-subtle); font-size: .75rem; }.finance-panel-icon { color: var(--pc-accent-text); }
+.finance-chart { display: flex; height: 15.5rem; margin-top: 1.2rem; }.finance-chart-axis { display: flex; flex: 0 0 3.1rem; flex-direction: column; justify-content: space-between; padding: .25rem 0 .95rem; color: var(--pc-text-subtle); font-size: .66rem; }.finance-chart-body { position: relative; display: flex; flex: 1; align-items: stretch; justify-content: space-around; gap: .4rem; padding: .25rem 0 .1rem; }.finance-chart-line { position: absolute; right: 0; left: 0; border-top: 1px dashed var(--pc-border); pointer-events: none; }.finance-chart-group { z-index: 1; display: flex; flex: 1; min-width: 2.1rem; flex-direction: column; align-items: center; justify-content: flex-end; gap: .55rem; color: var(--pc-text-subtle); font-size: .65rem; }.finance-chart-bars { display: flex; align-items: flex-end; justify-content: center; gap: .25rem; width: 100%; height: calc(100% - 1.2rem); }.finance-chart-bar { min-height: 0; width: min(1.25rem, 42%); border-radius: .45rem .45rem .2rem .2rem; transition: height .2s ease; }.finance-chart-bar--income { background: var(--pc-accent); }.finance-chart-bar--expense { background: color-mix(in srgb, var(--pc-accent) 28%, var(--pc-surface-2)); }.finance-chart-legend { display: flex; justify-content: center; gap: 1rem; margin-top: .6rem; color: var(--pc-text-muted); font-size: .72rem; }.finance-chart-legend span { display: inline-flex; align-items: center; gap: .35rem; }.finance-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; }.finance-dot--income { background: var(--pc-accent); }.finance-dot--expense { background: color-mix(in srgb, var(--pc-accent) 28%, var(--pc-surface-2)); }
+.finance-spending-list { display: grid; gap: .95rem; margin-top: 1.35rem; }.finance-spending-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem .8rem; }.finance-spending-label, .finance-spending-value { display: flex; align-items: center; gap: .45rem; color: var(--pc-text); font-size: .8rem; }.finance-spending-value { justify-content: flex-end; font-weight: 700; }.finance-spending-value small { color: var(--pc-text-subtle); font-size: .7rem; font-weight: 600; }.finance-category-dot { width: .55rem; height: .55rem; border-radius: 50%; }.finance-progress-track { grid-column: 1 / -1; height: .38rem; overflow: hidden; border-radius: 999px; background: var(--pc-surface-2); }.finance-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--pc-accent); transition: width .25s ease; }
+.finance-list { margin-top: .8rem; }.finance-list-row, .finance-transaction-row, .finance-bill-row { display: flex; align-items: center; gap: .75rem; min-width: 0; padding: .75rem 0; border-bottom: 1px solid var(--pc-border); }.finance-list-row:last-child, .finance-transaction-row:last-child, .finance-bill-row:last-child { border-bottom: 0; }.finance-list-icon { display: inline-flex; flex: 0 0 2.15rem; align-items: center; justify-content: center; height: 2.15rem; border-radius: .7rem; }.finance-list-icon--purple { background: var(--pc-accent-soft); color: var(--pc-accent-text); }.finance-list-icon--neutral { background: var(--pc-surface-2); color: var(--pc-text-muted); }.finance-list-main, .finance-transaction-description { display: flex; min-width: 0; flex: 1; flex-direction: column; }.finance-list-main strong, .finance-transaction-description strong { overflow: hidden; color: var(--pc-text); font-size: .83rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }.finance-list-main span, .finance-transaction-description span { overflow: hidden; color: var(--pc-text-subtle); font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }.finance-list-main em, .finance-transaction-description em { color: var(--pc-accent-text); font-style: normal; text-transform: capitalize; }.finance-list-amount { color: var(--pc-text); font-size: .84rem; white-space: nowrap; }.is-positive { color: var(--pc-success) !important; }.is-negative { color: var(--pc-danger) !important; }
+.finance-goal-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: .95rem; }.finance-goal-row { display: grid; gap: .5rem; }.finance-goal-heading { font-size: .8rem; }.finance-goal-heading span { color: var(--pc-accent-text); font-weight: 750; }.finance-goal-row small { color: var(--pc-text-subtle); font-size: .72rem; }
+.finance-workspace { gap: 1.25rem; }.finance-workspace-header { align-items: flex-end; }.finance-workspace-header h2 { font-size: 1.65rem; }.finance-workspace-actions { justify-content: flex-end; }.finance-filter-bar { display: flex; flex-wrap: wrap; gap: .55rem; }.finance-search { display: flex; min-width: min(100%, 20rem); flex: 1; align-items: center; gap: .5rem; padding: 0 .75rem; border: 1px solid var(--pc-border-strong); border-radius: .65rem; background: var(--pc-surface); color: var(--pc-text-subtle); }.finance-search input { min-width: 0; flex: 1; border: 0; outline: 0; box-shadow: none; }.finance-category-summary { display: flex; flex-wrap: wrap; gap: .5rem; }.finance-category-summary span { padding: .45rem .65rem; border: 1px solid var(--pc-border); border-radius: .55rem; color: var(--pc-text-muted); font-size: .72rem; }.finance-category-summary b { color: var(--pc-text); margin-right: .25rem; }
+.finance-table-panel { padding: 0; overflow: hidden; }.finance-date-group + .finance-date-group { border-top: 1px solid var(--pc-border); }.finance-date-heading { padding: .85rem 1.25rem; background: var(--pc-surface-2); color: var(--pc-text-muted); font-size: .72rem; font-weight: 750; }.finance-date-heading span:last-child { color: var(--pc-text-subtle); font-weight: 500; }.finance-transaction-row, .finance-bill-row { padding: .85rem 1.25rem; }.finance-transaction-amount { min-width: 6rem; text-align: right; font-size: .84rem; white-space: nowrap; }.finance-transfer-badge { color: var(--pc-text-subtle); font-size: .68rem; font-weight: 700; }.finance-row-actions { display: flex; gap: .2rem; opacity: 0; transition: opacity .15s ease; }.finance-transaction-row:hover .finance-row-actions { opacity: 1; }.finance-row-actions button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--pc-text-subtle); cursor: pointer; padding: .35rem; }.finance-row-actions button:hover { color: var(--pc-accent-text); }.finance-row-actions button:last-child:hover { color: var(--pc-danger); }
+.finance-account-group { display: grid; gap: .75rem; }.finance-section-label { display: flex; align-items: baseline; gap: .6rem; color: var(--pc-text); font-size: .85rem; font-weight: 800; }.finance-section-label small { color: var(--pc-text-subtle); font-size: .72rem; font-weight: 500; }.finance-account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }.finance-account-card { padding: 1rem; }.finance-account-card-top { align-items: flex-start; }.finance-account-icon { display: inline-flex; align-items: center; justify-content: center; height: 2.25rem; width: 2.25rem; border-radius: .7rem; }.finance-account-icon--asset, .finance-account-icon--savings { background: color-mix(in srgb, var(--pc-success) 12%, var(--pc-surface)); color: var(--pc-success); }.finance-account-icon--liability { background: var(--pc-danger-soft); color: var(--pc-danger); }.finance-more-button { padding: .35rem; border-radius: .4rem; }.finance-account-card h3, .finance-savings-card h3 { margin-top: .85rem; color: var(--pc-text); font-size: .9rem; font-weight: 750; }.finance-account-card p, .finance-savings-card p { margin-top: .2rem; color: var(--pc-text-subtle); font-size: .72rem; text-transform: capitalize; }.finance-account-card strong { display: block; margin-top: 1.3rem; color: var(--pc-text); font-size: 1.35rem; font-weight: 780; letter-spacing: -.04em; }.finance-account-card > small { color: var(--pc-text-subtle); font-size: .7rem; }.finance-snapshot-list, .finance-payoff-list { margin-top: .8rem; }.finance-snapshot-row, .finance-payoff-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--pc-border); color: var(--pc-text-muted); font-size: .78rem; }.finance-snapshot-row strong, .finance-payoff-row > strong { color: var(--pc-text); font-size: .9rem; }.finance-snapshot-row--muted { color: var(--pc-text-subtle); font-size: .72rem; }.finance-payoff-row div { display: flex; flex-direction: column; }.finance-payoff-row span { color: var(--pc-text-subtle); font-size: .7rem; }
+.finance-savings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }.finance-savings-card { padding: 1rem; }.finance-savings-top > span { color: var(--pc-success); font-size: 1rem; font-weight: 800; }.finance-savings-values { margin-top: .75rem; align-items: baseline; justify-content: flex-start; gap: .35rem; }.finance-savings-values strong { color: var(--pc-text); font-size: 1.25rem; }.finance-savings-values span, .finance-savings-card > small { color: var(--pc-text-subtle); font-size: .72rem; }.finance-savings-card > small { display: block; margin-top: .3rem; }
+.finance-inline-empty, .finance-empty-table { display: grid; place-items: center; min-height: 8rem; color: var(--pc-text-subtle); font-size: .8rem; text-align: center; }.finance-empty-table { gap: .55rem; padding: 3rem 1rem; }.finance-empty-card { display: flex; align-items: center; gap: .9rem; padding: 1.15rem; }.finance-empty-card p { max-width: 42rem; }.finance-empty-icon { display: inline-flex; flex: 0 0 2.75rem; align-items: center; justify-content: center; height: 2.75rem; border-radius: .8rem; background: var(--pc-accent-soft); color: var(--pc-accent-text); }.finance-empty-card .finance-secondary-button { margin-left: auto; white-space: nowrap; }.finance-loading { display: flex; align-items: center; justify-content: center; gap: .65rem; min-height: 12rem; color: var(--pc-text-muted); font-size: .85rem; }.finance-empty-state { display: grid; place-items: center; gap: .55rem; min-height: 50vh; color: var(--pc-text-muted); text-align: center; }.finance-empty-state h1 { color: var(--pc-text); font-size: 1.5rem; font-weight: 750; }.finance-empty-state svg { color: var(--pc-accent-text); }.finance-spinner { width: 1rem; height: 1rem; border: 2px solid var(--pc-border-strong); border-top-color: var(--pc-accent); border-radius: 50%; animation: finance-spin .8s linear infinite; }
+.finance-modal-backdrop { position: fixed; z-index: 50; inset: 0; display: flex; align-items: center; justify-content: center; padding: 1rem; background: var(--pc-scrim); backdrop-filter: blur(5px); }.finance-sheet { width: min(100%, 38rem); max-height: min(92vh, 54rem); overflow-y: auto; padding: 1.35rem; border: 1px solid var(--pc-border); border-radius: 1rem; background: var(--pc-surface); color: var(--pc-text); box-shadow: var(--pc-shadow-overlay); }.finance-large-sheet { width: min(100%, 45rem); }.finance-transaction-sheet { width: min(100%, 43rem); }.finance-sheet-header { align-items: flex-start; margin-bottom: 1.2rem; }.finance-sheet-header h2 { color: var(--pc-text); font-size: 1.35rem; font-weight: 780; letter-spacing: -.03em; }.finance-close-button { padding: .4rem; border-radius: .45rem; }.finance-type-switch { display: inline-flex; gap: .2rem; margin-bottom: 1rem; padding: .25rem; border-radius: .75rem; background: var(--pc-surface-2); }.finance-type-switch button { border: 0; border-radius: .55rem; background: transparent; color: var(--pc-text-muted); cursor: pointer; padding: .55rem .8rem; font: 750 .78rem var(--pc-font); }.finance-type-switch button.is-active { background: var(--pc-surface); color: var(--pc-accent-text); box-shadow: var(--pc-shadow-sm); }.finance-type-switch button:disabled { cursor: not-allowed; opacity: .45; }.finance-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }.finance-field { display: grid; gap: .35rem; }.finance-field > span { color: var(--pc-text-muted); font-size: .75rem; font-weight: 700; }.finance-input { width: 100%; padding: .65rem .75rem; }.finance-input:disabled { cursor: not-allowed; opacity: .6; }.finance-amount-field { margin: 1rem 0; }.finance-amount-input { display: flex; align-items: baseline; gap: .4rem; padding: .4rem 0 .55rem; border-bottom: 2px solid var(--pc-border-strong); }.finance-amount-input:focus-within { border-color: var(--pc-accent); }.finance-amount-input span { color: var(--pc-accent-text); font-size: 1rem; font-weight: 750; }.finance-amount-input input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--pc-text); font-size: 2.35rem; font-weight: 780; letter-spacing: -.05em; }.finance-advanced { margin-top: 1rem; border-top: 1px solid var(--pc-border); padding-top: .85rem; }.finance-advanced summary { color: var(--pc-text-muted); cursor: pointer; font-size: .78rem; font-weight: 750; }.finance-advanced .finance-form-grid { margin-top: .85rem; }.finance-form-help { display: flex; align-items: flex-start; gap: .4rem; margin-top: .9rem; color: var(--pc-text-subtle); font-size: .72rem; }.finance-form-help svg { flex: 0 0 auto; color: var(--pc-accent-text); margin-top: .1rem; }.finance-sheet-actions { justify-content: flex-end; margin-top: 1.25rem; }.finance-preview-card { display: grid; gap: .75rem; margin-top: 1rem; padding: .9rem; border: 1px solid var(--pc-border); border-radius: .75rem; background: var(--pc-surface-2); }.finance-preview-card > div:first-child { display: flex; flex-direction: column; }.finance-preview-card strong { color: var(--pc-text); font-size: .85rem; }.finance-preview-card span { color: var(--pc-text-subtle); font-size: .72rem; }.finance-preview-occurrences { display: flex; flex-wrap: wrap; gap: .4rem; }.finance-preview-occurrences span { padding: .35rem .5rem; border-radius: .45rem; background: var(--pc-surface); }.finance-import-controls { justify-content: flex-start; margin-bottom: .8rem; }.finance-import-controls span { color: var(--pc-text-subtle); font-size: .72rem; }.finance-import-textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }.finance-import-preview { margin-top: .8rem; color: var(--pc-text-muted); font-size: .8rem; }.finance-import-rows { display: grid; gap: .35rem; max-height: 10rem; margin-top: .55rem; overflow: auto; }.finance-import-rows div { padding: .45rem .6rem; border-radius: .45rem; font-size: .72rem; }.finance-import-rows .is-valid { background: color-mix(in srgb, var(--pc-success) 10%, var(--pc-surface)); color: var(--pc-success); }.finance-import-rows .is-invalid { background: var(--pc-danger-soft); color: var(--pc-danger); }
+@keyframes finance-spin { to { transform: rotate(360deg); } }
+@media (max-width: 900px) { .finance-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.finance-overview-grid, .finance-two-column { grid-template-columns: 1fr; }.finance-account-grid, .finance-savings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .finance-shell { padding: 1.25rem .8rem 3rem; }.finance-header { align-items: flex-start; flex-direction: column; }.finance-header .finance-primary-button { width: 100%; }.finance-toolbar { align-items: stretch; flex-direction: column; }.finance-toolbar-controls { justify-content: space-between; }.finance-month-control { flex: 1; justify-content: space-between; }.finance-month-input { flex: 1; }.finance-tabs { gap: 1.1rem; }.finance-metric-grid { gap: .6rem; }.finance-metric-card { min-height: 7.7rem; padding: .8rem; }.finance-metric-card strong { margin-top: .75rem; font-size: 1.35rem; }.finance-workspace-header { align-items: flex-start; flex-direction: column; }.finance-workspace-actions { width: 100%; }.finance-workspace-actions > * { flex: 1; }.finance-filter-bar > * { width: 100%; }.finance-search { min-width: 100%; }.finance-account-grid, .finance-savings-grid, .finance-form-grid { grid-template-columns: 1fr; }.finance-empty-card { align-items: flex-start; flex-wrap: wrap; }.finance-empty-card .finance-secondary-button { margin-left: 3.65rem; }.finance-transaction-row, .finance-bill-row { flex-wrap: wrap; padding: .8rem; }.finance-transaction-amount { margin-left: 2.9rem; text-align: left; }.finance-row-actions { margin-left: auto; opacity: 1; }.finance-sheet { align-self: flex-end; max-height: 92vh; border-radius: 1rem 1rem 0 0; }.finance-sheet-actions { flex-direction: column-reverse; }.finance-sheet-actions > * { width: 100%; }.finance-type-switch { width: 100%; }.finance-type-switch button { flex: 1; }.finance-custom-range { width: 100%; }.finance-custom-range .finance-control { min-width: 0; flex: 1; } }
 </style>
-

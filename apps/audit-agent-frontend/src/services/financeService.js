@@ -26,6 +26,21 @@ export async function createFinanceTransaction(workspaceId, payload) {
   return response?.data?.transaction || null
 }
 
+export async function createFinanceTransfer(workspaceId, payload) {
+  const response = await api.post('/v1/finance/transfers', { workspaceId, ...payload })
+  return response?.data?.transfer || null
+}
+
+export async function updateFinanceAccount(workspaceId, accountId, payload) {
+  const response = await api.patch(`/v1/finance/accounts/${accountId}`, { workspaceId, ...payload })
+  return response?.data?.account || null
+}
+
+export async function updateFinanceTransaction(workspaceId, transactionId, payload) {
+  const response = await api.patch(`/v1/finance/transactions/${transactionId}`, { workspaceId, ...payload })
+  return response?.data?.transaction || null
+}
+
 export async function fetchFinanceSummary(workspaceId, month) {
   const response = await api.get('/v1/finance/summary', {
     params: { workspaceId, month },

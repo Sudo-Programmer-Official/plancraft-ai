@@ -108,6 +108,7 @@ export function mapFinanceTransaction(snapshot) {
     sourceType: data.sourceType || null,
     sourceId: data.sourceId || null,
     generationKey: data.generationKey || null,
+    transferId: data.transferId || null,
     createdBy: data.createdBy || null,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
@@ -269,6 +270,63 @@ export async function createFinanceTransactionRecord(workspaceId, userId, input 
 
 export async function createFinanceTransaction(workspaceId, userId, input = {}) {
   return createFinanceTransactionRecord(workspaceId, userId, input)
+}
+
+export async function createFinanceTransfer(workspaceId, userId, input = {}) {
+  const sourceAccountId = normalizeText(input.sourceAccountId, 'sourceAccountId', { required: true, max: 200 })
+  const destinationAccountId = normalizeText(input.destinationAccountId, 'destinationAccountId', { required: true, max: 200 })
+  if (sourceAccountId === destinationAccountId) throw validationError('Source and destination accounts must be different')
+
+  const sourceSnapshot = await getAccountSnapshot(sourceAccountId, workspaceId)
+  const destinationSnapshot = await getAccountSnapshot(destinationAccountId, workspaceId)
+  const sourceAccount = sourceSnapshot.data() || {}
+  const destinationAccount = destinationSnapshot.data() || {}
+  if (String(sourceAccount.currency || '').toUpperCase() !== String(destinationAccount.currency || '').toUpperCase()) {
+    throw validationError('Transfers between different currencies require an explicit exchange rate')
+  }
+
+  const amountMinor = normalizeMinorAmount(input.amountMinor)
+  if (!amountMinor) throw validationError('amountMinor must be greater than zero')
+  const state = String(input.state || 'actual').trim().toLowerCase()
+  if (!TRANSACTION_STATES.includes(state)) throw validationError('Invalid transaction state')
+  const description = normalizeText(input.description, 'description', { required: true })
+  const category = normalizeText(input.category, 'category', { max: 80 }) || null
+  const notes = normalizeText(input.notes, 'notes', { max: 1000 })
+  const date = normalizeYmd(input.date, 'date')
+  const transferId = db.collection(FINANCE_TRANSACTIONS_COLLECTION).doc().id
+  const createdAt = new Date()
+  const sourceRef = db.collection(FINANCE_TRANSACTIONS_COLLECTION).doc()
+  const destinationRef = db.collection(FINANCE_TRANSACTIONS_COLLECTION).doc()
+  const common = {
+    workspaceId: String(workspaceId),
+    currency: String(sourceAccount.currency).toUpperCase(),
+    amountMinor,
+    flow: 'transfer',
+    state,
+    category,
+    description,
+    notes,
+    date,
+    transferId,
+    sourceType: 'transfer',
+    sourceId: transferId,
+    createdBy: String(userId),
+    createdAt,
+    updatedAt: createdAt,
+  }
+
+  const batch = db.batch()
+  batch.create(sourceRef, { ...common, accountId: sourceSnapshot.id, direction: 'outflow' })
+  batch.create(destinationRef, { ...common, accountId: destinationSnapshot.id, direction: 'inflow' })
+  await batch.commit()
+
+  return {
+    transferId,
+    transactions: [
+      mapFinanceTransaction({ id: sourceRef.id, data: () => ({ ...common, accountId: sourceSnapshot.id, direction: 'outflow' }) }),
+      mapFinanceTransaction({ id: destinationRef.id, data: () => ({ ...common, accountId: destinationSnapshot.id, direction: 'inflow' }) }),
+    ],
+  }
 }
 
 export async function updateFinanceTransaction(transactionId, workspaceId, input = {}) {

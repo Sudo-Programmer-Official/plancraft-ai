@@ -1,21 +1,19 @@
 <template>
-  <section v-if="visible" class="dashboard-section w-full overflow-hidden max-w-full px-2 sm:px-4 order-2">
-    <div class="dashboard-card space-y-4 bg-gradient-to-br from-emerald-950/50 via-slate-900/80 to-indigo-950/40 border border-emerald-400/20">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p class="text-[11px] uppercase tracking-[0.3em] text-emerald-200/80">Financial Fortress</p>
-          <h2 class="mt-1 text-lg font-semibold text-white">This month’s cash flow</h2>
-          <p class="mt-1 text-xs text-slate-400">Actual income and expenses, kept separate by currency.</p>
-        </div>
-        <router-link to="/finance" class="text-xs font-semibold text-emerald-200 hover:text-white">Open Fortress →</router-link>
+  <section v-if="visible" class="finance-pulse-card pc-theme">
+    <div class="finance-pulse-header">
+      <div>
+        <p class="finance-pulse-eyebrow">Finance</p>
+        <h2>This month’s cash flow</h2>
+        <p>Actual income and expenses, kept separate by currency.</p>
       </div>
-      <div v-if="loading" class="text-sm text-slate-400">Loading finance pulse…</div>
-      <div v-else-if="!currencies.length" class="text-sm text-slate-400">Add an account or transaction to see your monthly pulse.</div>
-      <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div v-for="summary in currencies" :key="summary.currency" class="rounded-xl border border-white/10 bg-slate-950/40 px-3 py-3">
-          <div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold tracking-[0.14em] text-slate-300">{{ summary.currency }}</span><span class="text-xs" :class="summary.actual.netCashFlowMinor >= 0 ? 'text-emerald-300' : 'text-rose-300'">{{ formatMinor(summary.actual.netCashFlowMinor, summary.currency) }}</span></div>
-          <p class="mt-2 text-[11px] text-slate-500">Actual net cash flow</p>
-        </div>
+      <router-link to="/finance">Open Finance <span aria-hidden="true">→</span></router-link>
+    </div>
+    <div v-if="loading" class="finance-pulse-empty">Loading finance pulse…</div>
+    <div v-else-if="!currencies.length" class="finance-pulse-empty">Add an account or transaction to see your monthly pulse.</div>
+    <div v-else class="finance-pulse-grid">
+      <div v-for="summary in currencies" :key="summary.currency" class="finance-pulse-item">
+        <div class="finance-pulse-item-top"><span>{{ summary.currency }}</span><strong :class="summary.actual.netCashFlowMinor >= 0 ? 'is-positive' : 'is-negative'">{{ signedMinor(summary.actual.netCashFlowMinor, summary.currency) }}</strong></div>
+        <small>Actual net cash flow</small>
       </div>
     </div>
   </section>
@@ -34,21 +32,12 @@ const visible = computed(() => modulePreferencesStore.isEnabled('finance'))
 const currencies = ref([])
 const loading = ref(false)
 
-function monthKey() {
-  return new Date().toISOString().slice(0, 7)
-}
-
-function formatMinor(value, currency) {
-  const minor = Number(value) || 0
-  const sign = minor < 0 ? '-' : ''
-  return `${sign}${currency} ${(Math.abs(minor) / 100).toFixed(2)}`
-}
+function monthKey() { return new Date().toISOString().slice(0, 7) }
+function formatMinor(value, currency) { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD', currencyDisplay: 'symbol' }).format((Number(value) || 0) / 100) } catch { return `${currency || 'USD'} ${((Number(value) || 0) / 100).toFixed(2)}` } }
+function signedMinor(value, currency) { const minor = Number(value) || 0; return `${minor >= 0 ? '+' : '−'}${formatMinor(Math.abs(minor), currency)}` }
 
 async function load() {
-  if (!visible.value || !activeWorkspaceId.value) {
-    currencies.value = []
-    return
-  }
+  if (!visible.value || !activeWorkspaceId.value) { currencies.value = []; return }
   loading.value = true
   try {
     const summary = await fetchFinanceSummary(activeWorkspaceId.value, monthKey())
@@ -60,10 +49,15 @@ async function load() {
   }
 }
 
-onMounted(async () => {
-  await modulePreferencesStore.ensureLoaded()
-  await load()
-})
-
+onMounted(async () => { await modulePreferencesStore.ensureLoaded(); await load() })
 watch([activeWorkspaceId, visible], load)
 </script>
+
+<style scoped>
+.finance-pulse-card { width: 100%; max-width: 100%; padding: 1.15rem; border: 1px solid var(--pc-border); border-radius: 1rem; background: var(--pc-surface); color: var(--pc-text); box-shadow: var(--pc-shadow-sm); }
+.finance-pulse-header, .finance-pulse-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.finance-pulse-eyebrow { margin-bottom: .3rem; color: var(--pc-accent-text); font-size: .65rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+.finance-pulse-header h2 { color: var(--pc-text); font-size: 1rem; font-weight: 760; }.finance-pulse-header p:last-child { margin-top: .25rem; color: var(--pc-text-subtle); font-size: .75rem; }.finance-pulse-header a { color: var(--pc-accent-text); font-size: .75rem; font-weight: 750; white-space: nowrap; }.finance-pulse-header a:hover { color: var(--pc-accent-hover); }
+.finance-pulse-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; margin-top: .9rem; }.finance-pulse-item { padding: .75rem; border: 1px solid var(--pc-border); border-radius: .7rem; background: var(--pc-surface-2); }.finance-pulse-item-top span { color: var(--pc-text-muted); font-size: .72rem; font-weight: 750; letter-spacing: .08em; }.finance-pulse-item-top strong { font-size: .82rem; }.finance-pulse-item small { display: block; margin-top: .25rem; color: var(--pc-text-subtle); font-size: .65rem; }.is-positive { color: var(--pc-success); }.is-negative { color: var(--pc-danger); }.finance-pulse-empty { padding: 1rem 0 .25rem; color: var(--pc-text-subtle); font-size: .78rem; }
+@media (max-width: 640px) { .finance-pulse-header { flex-direction: column; }.finance-pulse-header a { align-self: flex-start; }.finance-pulse-grid { grid-template-columns: 1fr; } }
+</style>

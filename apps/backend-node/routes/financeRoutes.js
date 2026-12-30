@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { requireWorkspaceRole } from '../middleware/workspace.js'
 import {
   createFinanceAccount,
+  createFinanceTransfer,
   createFinanceTransaction,
   deleteFinanceAccount,
   deleteFinanceTransaction,
@@ -120,6 +121,15 @@ router.post('/transactions', requireEditor, async (req, res) => {
     return res.status(201).json({ transaction })
   } catch (error) {
     return sendError(res, error, 'Failed to create finance transaction')
+  }
+})
+
+router.post('/transfers', requireEditor, async (req, res) => {
+  try {
+    const transfer = await createFinanceTransfer(req.workspaceId, req.user.uid, req.body || {})
+    return res.status(201).json({ transfer })
+  } catch (error) {
+    return sendError(res, error, 'Failed to create finance transfer')
   }
 })
 
